@@ -1,13 +1,43 @@
 """Data models and schemas package."""
-from app.models.chat_model import ChatHistoryResponse, ChatMessage, ChatRequest, ChatResponse
-from app.models.doc_model import DocumentChunk, DocumentMetadata, UploadResponse
+from app.models.chat_model import (
+    AdminStatsResponse,
+    ChatHistoryResponse,
+    ChatMessage,
+    ChatRequest,
+    ChatResponse,
+    GpaConfigModel,
+    GradeScaleItem,
+    ScholarshipRules,
+    SessionListResponse,
+    SessionMeta,
+    SessionMetadata,
+    SessionUpdateRequest,
+    StreamChunk,
+    StudentLoginRequest,
+    StudentLoginResponse,
+    StudentModel,
+)
+from app.models.doc_model import DocumentChunk, DocumentMetadata, SearchQuery, UploadResponse
 
 __all__ = [
     "ChatMessage",
     "ChatRequest",
     "ChatResponse",
+    "StreamChunk",
+    "SessionMeta",
+    "SessionMetadata",
     "ChatHistoryResponse",
+    "SessionUpdateRequest",
+    "SessionListResponse",
+    "StudentModel",
+    "StudentLoginRequest",
+    "StudentLoginResponse",
+    "AdminStatsResponse",
+    "GradeScaleItem",
+    "ScholarshipRules",
+    "GpaConfigModel",
     "DocumentMetadata",
     "DocumentChunk",
+    "SearchQuery",
     "UploadResponse",
 ]

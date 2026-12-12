@@ -1,890 +1,650 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="color-scheme" content="dark light">
-  <title>NTU EduBot - Trợ lý Học vụ AI Đại học Nguyễn Trãi</title>
-  <meta name="description" content="Hệ thống AI Tra cứu Quy chế Học vụ Đại học Nguyễn Trãi ứng dụng Google Gemini Web UI, Vietnamese Hybrid Search và RAG.">
-  <link rel="icon" type="image/svg+xml" href="/assets/ntu-logo.svg">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/css/style.css">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#005BAA" />
+  <title>NTU EduBot — Trợ lý Học vụ Đại học Nguyễn Trãi</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23005BAA'/%3E%3Cpath d='M8 22V10h3.2l5.6 7.4V10H20v12h-3.1l-5.7-7.5V22H8z' fill='%23fff'/%3E%3Ccircle cx='24' cy='10' r='2.5' fill='%23D91F26'/%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/css/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.7/dist/purify.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/Flip.min.js" defer></script>
+  <script type="module" src="/js/main.js"></script>
 </head>
 <body>
-  <div class="app-container">
-    <!-- ====================================================================
-         SIDEBAR: Gemini-style Left Rail (268px / 68px Mini-Rail, Ultra-clean #131314)
-         ==================================================================== -->
-    <aside class="sidebar" id="sidebar">
-      <!-- Top Row: Toggle button + Brand + Search icon -->
-      <div class="sidebar-top">
-        <div class="sidebar-top-left">
-          <button type="button" id="btn-toggle-sidebar" class="btn-sidebar-icon" title="Thu gọn / Mở rộng Sidebar" data-tooltip="Mở rộng Sidebar">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
+  <div id="app-shell" class="app-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Full-Height Quiet Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Thanh điều hướng và lịch sử hội thoại">
+      <div class="sidebar-inner">
+        <div class="sidebar-top">
+          <div class="brand-mark">
+            <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect width="32" height="32" rx="8" fill="#005BAA" />
+              <path d="M8.5 22.5V9.5h3.1l5.7 7.6V9.5h3.2v13h-3l-5.8-7.7v7.7H8.5z" fill="#FFFFFF" />
+              <circle cx="24.5" cy="9.5" r="2.4" fill="#D91F26" />
+            </svg>
+            <div>
+              <span class="brand-name">NTU EduBot</span>
+              <span class="brand-sub">Đại học Nguyễn Trãi</span>
+            </div>
+          </div>
+          <button
+            id="btn-sidebar-close"
+            class="icon-btn"
+            type="button"
+            title="Thu gọn thanh bên"
+            aria-label="Thu gọn thanh bên"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
+              <path d="M15 10l-2 2 2 2" />
             </svg>
           </button>
-          <span class="sidebar-brand-title">NTU EduBot</span>
         </div>
-        <button type="button" id="btn-sidebar-search" class="btn-sidebar-icon" title="Tìm kiếm cuộc trò chuyện" data-tooltip="Tìm kiếm lịch sử">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+
+        <button id="btn-new-session" class="btn btn-new-session" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 5v14M5 12h14" />
           </svg>
-        </button>
-      </div>
-
-      <!-- Navigation Menu Group (Gemini Flat Pills / Mini-Rail Round Icons) -->
-      <div class="sidebar-nav-group">
-        <button type="button" id="btn-new-chat" class="sidebar-nav-item active-nav" title="Bắt đầu cuộc trò chuyện mới" data-tooltip="Cuộc trò chuyện mới">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-          </span>
-          <span class="nav-text">Cuộc trò chuyện mới</span>
+          <span>Phiên mới</span>
         </button>
 
-        <button type="button" id="btn-open-docs-modal" class="sidebar-nav-item" title="Xem thư viện quy chế đã nạp vào Vector DB" data-tooltip="Thư viện Quy chế">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-            </svg>
-          </span>
-          <span class="nav-text">Thư viện Quy chế NTU</span>
-        </button>
-
-        <button type="button" id="btn-sidebar-gpa-calc" class="sidebar-nav-item" title="Bảng tính điểm GPA & Xét Học bổng NTU (Alt+C)" data-tooltip="Tính GPA & Học bổng">
-          <span class="nav-icon">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
-              <path d="M6 12v5c3 3 9 3 12 0v-5"></path>
-            </svg>
-          </span>
-          <span class="nav-text">Sinh viên (Tính điểm & HB)</span>
-        </button>
-      </div>
-
-      <!-- Section Label: Tất cả (History Header) -->
-      <div class="sidebar-section-header">
-        <span>Tất cả</span>
-        <button type="button" class="btn-sidebar-icon btn-filter-icon" id="btn-filter-sessions" title="Lọc: Tất cả / Chỉ ghim" style="width:26px; height:26px;">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
-          </svg>
-        </button>
-      </div>
-
-      <!-- Sidebar Search Bar (hidden by default) -->
-      <div class="sidebar-search-bar" id="sidebar-search-bar" style="display:none;">
-        <div class="sidebar-search-input-wrap">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input 
-            type="text" 
-            id="input-search-sessions" 
-            class="search-sessions-input" 
-            placeholder="Tìm kiếm lịch sử..."
-            autocomplete="off"
+        <div id="sidebar-tabs" class="sidebar-tabs nav-tabs" role="tablist" aria-label="Phân loại lịch sử">
+          <div id="sidebar-tab-pill" class="nav-pill" aria-hidden="true"></div>
+          <button
+            type="button"
+            role="tab"
+            class="sidebar-tab-btn nav-tab-btn is-active"
+            data-status="active"
+            aria-selected="true"
           >
+            Hoạt động
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="sidebar-tab-btn nav-tab-btn"
+            data-status="trash"
+            aria-selected="false"
+          >
+            Thùng rác
+          </button>
         </div>
-      </div>
 
-      <!-- Scrollable Chat Sessions History (Single Line Titles only) -->
-      <div class="sessions-scrollable-container" id="chat-sessions-list">
-        <!-- Pinned Group -->
-        <div class="sessions-group" id="sessions-pinned-group" style="display:none;">
-          <div class="sessions-group-title">ĐÃ GHIM</div>
-          <div class="sessions-items-wrap" id="sessions-pinned-list"></div>
+        <div id="trash-actions-bar" class="trash-bar" hidden>
+          <span>Tự xóa sau 30 ngày</span>
+          <button id="btn-empty-trash" class="btn btn-sm btn-danger-ghost" type="button">
+            Dọn thùng rác
+          </button>
         </div>
 
-        <!-- Recent Group -->
-        <div class="sessions-group" id="sessions-recent-group">
-          <div class="sessions-items-wrap" id="sessions-recent-list">
-            <div class="empty-sessions-hint">Chưa có lịch sử cuộc trò chuyện</div>
+        <div id="session-list" class="session-list" role="region" aria-label="Danh sách phiên hội thoại">
+          <div class="session-empty">Đang tải lịch sử...</div>
+        </div>
+
+        <div class="sidebar-tools">
+          <button id="btn-open-gpa" class="sidebar-tool-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="4" y="2" width="16" height="20" rx="2" />
+              <line x1="8" y1="6" x2="16" y2="6" />
+              <line x1="8" y1="10" x2="8.01" y2="10" />
+              <line x1="12" y1="10" x2="12.01" y2="10" />
+              <line x1="16" y1="10" x2="16.01" y2="10" />
+              <line x1="8" y1="14" x2="8.01" y2="14" />
+              <line x1="12" y1="14" x2="12.01" y2="14" />
+              <line x1="16" y1="14" x2="16.01" y2="14" />
+              <line x1="8" y1="18" x2="12" y2="18" />
+              <line x1="16" y1="18" x2="16.01" y2="18" />
+            </svg>
+            <span>Tính GPA nhanh</span>
+          </button>
+
+          <button id="btn-open-my-docs" class="sidebar-tool-btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <line x1="16" y1="13" x2="8" y2="13" />
+              <line x1="16" y1="17" x2="8" y2="17" />
+            </svg>
+            <span>Tài liệu cá nhân</span>
+          </button>
+
+          <div class="sidebar-backup-row">
+            <button id="btn-export-json" class="sidebar-tool-btn" type="button" title="Xuất sao lưu JSON">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>Xuất JSON</span>
+            </button>
+            <button id="btn-import-json" class="sidebar-tool-btn" type="button" title="Nhập sao lưu JSON">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              <span>Nhập JSON</span>
+            </button>
+            <input id="import-json-input" type="file" accept=".json,application/json" hidden />
           </div>
-        </div>
-      </div>
 
-      <!-- Sidebar Footer (Compact Status + Settings Icon) -->
-      <div class="sidebar-footer">
-        <div class="health-indicator" data-tooltip="Hệ thống RAG sẵn sàng">
-          <span class="status-dot online" id="status-dot"></span>
-          <span id="status-text">Hệ thống NTU RAG sẵn sàng</span>
+          <a id="link-admin-portal" class="sidebar-tool-btn" href="/admin">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+            </svg>
+            <span>Cổng Giáo vụ</span>
+          </a>
         </div>
-        <button type="button" id="btn-sidebar-settings" class="btn-sidebar-icon" title="Cài đặt hệ thống" data-tooltip="Cài đặt & Hồ sơ Sinh viên">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3"></circle>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-          </svg>
-        </button>
+
+        <div class="sidebar-profile">
+          <button id="btn-open-login" class="profile-trigger" type="button" title="Đăng nhập hoặc đổi thông tin MSSV">
+            <span id="profile-avatar" class="profile-avatar is-guest">SV</span>
+            <span class="profile-meta">
+              <span id="profile-name" class="profile-name">Đăng nhập MSSV</span>
+              <span id="profile-sub" class="profile-sub">Chế độ khách · không lưu lịch sử</span>
+            </span>
+          </button>
+          <button
+            id="btn-student-logout"
+            class="icon-btn"
+            type="button"
+            title="Đăng xuất về chế độ khách"
+            aria-label="Đăng xuất về chế độ khách"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+          </button>
+        </div>
       </div>
     </aside>
 
-    <!-- ====================================================================
-         MAIN CHAT WORKSPACE (Gemini Deep Black #0e0e11 with Center Glow)
-         ==================================================================== -->
-    <main class="main-chat home-mode" id="main-chat">
-      <!-- Topbar: Transparent, No Border -->
-      <header class="chat-topbar" id="chat-topbar">
-        <div class="topbar-left">
-          <button type="button" id="btn-toggle-sidebar-mobile" class="btn-sidebar-icon mobile-only" aria-label="Toggle Sidebar">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <line x1="3" y1="12" x2="21" y2="12"></line>
-              <line x1="3" y1="6" x2="21" y2="6"></line>
-              <line x1="3" y1="18" x2="21" y2="18"></line>
+    <!-- Main Frameless Chat Workspace -->
+    <main class="chat-main">
+      <header class="chat-header">
+        <div class="chat-header-left">
+          <button
+            id="btn-sidebar-toggle"
+            class="icon-btn"
+            type="button"
+            title="Mở hoặc thu gọn danh sách phiên"
+            aria-label="Mở hoặc thu gọn danh sách phiên"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2" />
+              <path d="M9 4v16" />
             </svg>
           </button>
+          <span class="title-mask">
+            <h1 id="chat-session-title" class="chat-title">Cuộc trò chuyện mới</h1>
+          </span>
         </div>
 
-        <div class="topbar-right">
-          <!-- Word Export Button (Only visible when active session has messages) -->
-          <button type="button" id="btn-export-word-topbar" class="btn-topbar-action" style="display:none;" title="Xuất toàn bộ cuộc trò chuyện thành file Word (.doc)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-              <line x1="16" y1="13" x2="8" y2="13"></line>
-              <line x1="16" y1="17" x2="8" y2="17"></line>
+        <nav id="mode-tabs" class="mode-tabs nav-tabs" role="tablist" aria-label="Phạm vi tra cứu học vụ">
+          <div id="mode-tab-pill" class="nav-pill" aria-hidden="true"></div>
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab-btn nav-tab-btn is-active"
+            data-mode="rules"
+            aria-selected="true"
+          >
+            Quy chế
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab-btn nav-tab-btn"
+            data-mode="datn"
+            aria-selected="false"
+          >
+            ĐATN
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab-btn nav-tab-btn"
+            data-mode="dlib"
+            aria-selected="false"
+          >
+            Thư viện số
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab-btn nav-tab-btn"
+            data-mode="docs"
+            aria-selected="false"
+          >
+            Tài liệu
+          </button>
+        </nav>
+
+        <div class="chat-header-right">
+          <button id="btn-export-word" class="btn btn-ghost btn-sm" type="button" title="Xuất biên bản tư vấn ra file Word (.doc)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+              <path d="M8 13l1.5 5 1.5-3.5 1.5 3.5 1.5-5" />
             </svg>
-            <span>Xuất Word</span>
-          </button>
-
-          <!-- TopK Selector -->
-          <div class="topk-dropdown-wrap">
-            <select id="select-topk" class="select-topk" title="Số đoạn trích dẫn quy chế đối chiếu">
-              <option value="3">Top 3 đoạn</option>
-              <option value="5" selected>Top 5 đoạn</option>
-              <option value="8">Top 8 đoạn</option>
-            </select>
-          </div>
-
-          <!-- Auto-TTS Toggle -->
-          <button type="button" id="btn-toggle-tts" class="btn-topbar-icon" title="Bật/Tắt tự động đọc giọng nói">
-            <span id="tts-icon">🔇</span>
-          </button>
-          <input type="checkbox" id="toggle-auto-tts" style="display:none;">
-
-          <!-- Theme Toggle (Dark / Light) -->
-          <button type="button" id="btn-toggle-theme" class="btn-topbar-icon" title="Chuyển chế độ Giao diện Sáng/Tối">
-            <span id="theme-icon">🌙</span>
+            <span class="btn-label-hide-sm">Xuất Word</span>
           </button>
         </div>
       </header>
 
-      <!-- Chat Messages Scroll Area (Active Chat Mode) -->
-      <section class="chat-messages" id="chat-messages"></section>
-
-      <!-- Gemini Content Area: Centered in Home Mode, Anchored at Bottom in Chat Mode -->
-      <div class="gemini-content-area" id="gemini-content-area">
-        <!-- Home Greeting Title -->
-        <h1 class="gemini-greeting" id="gemini-greeting">Chúng ta nên bắt đầu từ đâu nhỉ?</h1>
-
-        <!-- Gemini-style Omnibox Box -->
-        <form class="input-container gemini-omnibox" id="chat-form">
-          <!-- Attachment Preview Bar (Shown when user selects a file/image/audio) -->
-          <div class="chat-attachment-bar" id="chat-attachment-bar" style="display:none;">
-            <div class="attachment-chip">
-              <span class="attachment-icon" id="attachment-icon">📎</span>
-              <div class="attachment-details">
-                <div class="attachment-name" id="attachment-name">tep_dinh_kem.pdf</div>
-                <div class="attachment-size" id="attachment-size">0 KB</div>
-              </div>
-            </div>
-            <input 
-              type="text" 
-              id="attachment-title-input" 
-              class="attachment-title-input" 
-              placeholder="Đặt tiêu đề quy chế gợi nhớ (tùy chọn)..."
-            >
-            <div class="attachment-actions">
-              <button type="button" id="btn-upload-attachment" class="btn-attachment-upload" title="Nạp tệp này vào Kho Tri thức ngay lập tức">
-                <span>🚀 Nạp ngay</span>
-              </button>
-              <button type="button" id="btn-cancel-attachment" class="btn-attachment-cancel" title="Hủy tệp đính kèm">✕</button>
-            </div>
+      <section id="chat-viewport" class="chat-viewport" aria-label="Nội dung hội thoại">
+        <div class="chat-column">
+          <div id="empty-state" class="empty-state">
+            <h2 id="empty-greeting" class="empty-greeting">Tra cứu quy chế học vụ NTU</h2>
+            <p id="empty-mode-desc" class="empty-desc">
+              Hỏi đáp quy chế đào tạo tín chỉ, điều kiện học bổng, cảnh báo học vụ hoặc đối chiếu trực tiếp tài liệu bạn tải lên.
+            </p>
+            <div id="suggestion-grid" class="suggestion-grid"></div>
           </div>
 
-          <!-- Auto-expanding Textarea -->
-          <textarea 
-            id="chat-input" 
-            class="chat-textarea" 
-            placeholder="Nhập câu hỏi quy chế hoặc nhấn + để tải tệp, quét camera..." 
+          <div id="messages-list" class="messages-list" aria-live="polite" hidden></div>
+        </div>
+      </section>
+
+      <!-- Bottom-Pinned Omnibox Composer -->
+      <div class="composer-dock">
+        <div class="composer-box">
+          <div id="active-docs-bar" class="active-docs-bar" hidden></div>
+
+          <textarea
+            id="chat-input"
+            class="composer-textarea"
             rows="1"
+            maxlength="4000"
+            placeholder="Nhập câu hỏi về quy chế đào tạo, tín chỉ, học bổng NTU..."
+            aria-label="Nhập câu hỏi học vụ"
           ></textarea>
 
-          <!-- Omnibox Bottom Controls Bar -->
-          <div class="omnibox-bottom-bar">
-            <!-- Left Side: Plus Menu & Hidden Native Inputs -->
-            <div class="omnibox-left-actions">
-              <!-- Multimodal Upload Popover Menu -->
-              <div class="gemini-upload-menu" id="gemini-upload-menu" style="display:none;">
-                <button type="button" class="upload-menu-item" id="menu-opt-doc">
-                  <span class="menu-item-icon">📎</span>
-                  <div class="menu-item-text">
-                    <div class="menu-item-title">Tải tệp quy chế lên</div>
-                    <div class="menu-item-sub">Hỗ trợ tệp văn bản .pdf, .txt</div>
-                  </div>
-                </button>
-                <button type="button" class="upload-menu-item" id="menu-opt-image">
-                  <span class="menu-item-icon">🖼️</span>
-                  <div class="menu-item-text">
-                    <div class="menu-item-title">Tải hình ảnh / Bản scan</div>
-                    <div class="menu-item-sub">Gemini Vision OCR .png, .jpg, .webp</div>
-                  </div>
-                </button>
-                <button type="button" class="upload-menu-item" id="menu-opt-camera">
-                  <span class="menu-item-icon">📷</span>
-                  <div class="menu-item-text">
-                    <div class="menu-item-title">Quét trực tiếp bằng Camera</div>
-                    <div class="menu-item-sub">Webcam Scanner hoặc Camera điện thoại</div>
-                  </div>
-                </button>
-                <button type="button" class="upload-menu-item" id="menu-opt-media">
-                  <span class="menu-item-icon">🎬</span>
-                  <div class="menu-item-text">
-                    <div class="menu-item-title">Tải Video / Âm thanh bài giảng</div>
-                    <div class="menu-item-sub">Bóc tách tiếng Việt .mp4, .webm, .mp3, .wav</div>
-                  </div>
-                </button>
-                <div class="menu-divider"></div>
-                <button type="button" class="upload-menu-item" id="menu-opt-voice">
-                  <span class="menu-item-icon">🎙️</span>
-                  <div class="menu-item-text">
-                    <div class="menu-item-title">Đọc văn bản nạp quy chế</div>
-                    <div class="menu-item-sub">Chế độ Voice Dictation liên tục</div>
-                  </div>
-                </button>
-                <button type="button" class="upload-menu-item" id="menu-opt-gpa">
-                  <span class="menu-item-icon">🧮</span>
-                  <div class="menu-item-text">
-                    <div class="menu-item-title">Công cụ Tính điểm GPA & Xét Học bổng</div>
-                    <div class="menu-item-sub">Bảng tính học vụ NTU (Alt+C)</div>
-                  </div>
-                </button>
-              </div>
-
-              <!-- Hidden Native File Inputs -->
-              <input type="file" id="menu-input-doc" accept=".pdf,.txt" style="display:none;">
-              <input type="file" id="menu-input-image" accept=".png,.jpg,.jpeg,.webp" style="display:none;">
-              <input type="file" id="menu-input-media" accept=".mp4,.webm,.mp3,.wav" style="display:none;">
-              <input type="file" id="smartphone-camera-input" accept="image/*" capture="environment" style="display:none;">
-
-              <!-- Plus Button -->
-              <button 
-                type="button" 
-                id="btn-plus-menu" 
-                class="btn-plus" 
-                title="Đính kèm tệp quy chế, ảnh scan, video hoặc mở camera..."
-                aria-expanded="false"
+          <div class="composer-toolbar">
+            <div class="composer-tools-left">
+              <button
+                id="btn-attach-file"
+                class="tool-icon-btn"
+                type="button"
+                title="Đính kèm tài liệu (PDF, Word, Excel, Ảnh, Audio/Video)"
+                aria-label="Đính kèm tài liệu"
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <line x1="12" y1="5" x2="12" y2="19"></line>
-                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
                 </svg>
+                <span class="tool-icon-label">Đính kèm</span>
+              </button>
+              <input
+                id="file-upload-input"
+                type="file"
+                accept=".pdf,.docx,.doc,.xlsx,.csv,.txt,.md,.json,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mp3,.wav"
+                hidden
+              />
+
+              <button
+                id="btn-scan-ocr"
+                class="tool-icon-btn"
+                type="button"
+                title="Quét ảnh tài liệu bằng OCR"
+                aria-label="Quét ảnh tài liệu OCR"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                  <circle cx="12" cy="13" r="4" />
+                </svg>
+                <span class="tool-icon-label">Quét OCR</span>
+              </button>
+              <input
+                id="camera-ocr-input"
+                type="file"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                hidden
+              />
+
+              <button
+                id="btn-voice-record"
+                class="tool-icon-btn"
+                type="button"
+                title="Ghi âm giọng nói tiếng Việt"
+                aria-label="Ghi âm giọng nói"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                  <line x1="12" y1="19" x2="12" y2="23" />
+                  <line x1="8" y1="23" x2="16" y2="23" />
+                </svg>
+                <span id="voice-btn-label" class="tool-icon-label">Ghi âm</span>
+                <span id="voice-timer" class="mono-num" hidden>00:00</span>
               </button>
             </div>
 
-            <!-- Right Side: RAG Badge + Mic + Send -->
-            <div class="omnibox-right-actions">
-              <!-- RAG Mode Dropdown -->
-              <div class="rag-mode-dropdown" id="rag-mode-dropdown" style="display:none;">
-                <button type="button" class="rag-mode-item" data-mode="fast" id="rag-mode-fast">
-                  <span>⚡ Trả lời nhanh súc tích</span>
-                </button>
-                <button type="button" class="rag-mode-item" data-mode="detail" id="rag-mode-detail">
-                  <span>📖 Phân tích chi tiết kèm điều khoản</span>
-                </button>
-              </div>
-              <span class="model-badge" id="btn-rag-mode" title="Chế độ trả lời - Bấm để chuyển" style="cursor:pointer;">RAG 2.0 <span>⌄</span></span>
-
-              <button 
-                type="button" 
-                id="btn-mic" 
-                class="btn-icon btn-mic" 
-                title="Nói câu hỏi của bạn (Multimodal STT)"
+            <div class="composer-tools-right">
+              <span id="composer-status" class="composer-status" hidden></span>
+              <button
+                id="btn-send-or-stop"
+                class="btn-send"
+                type="button"
+                title="Gửi câu hỏi (Enter)"
+                aria-label="Gửi câu hỏi"
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
-                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
-                  <line x1="12" y1="19" x2="12" y2="22"/>
+                <svg id="icon-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="19" x2="12" y2="5" />
+                  <polyline points="5 12 12 5 19 12" />
                 </svg>
-              </button>
-
-              <button 
-                type="submit" 
-                id="btn-send" 
-                class="btn-icon btn-send" 
-                title="Gửi câu hỏi"
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                  <line x1="12" y1="19" x2="12" y2="5"></line>
-                  <polyline points="5 12 12 5 19 12"></polyline>
+                <svg id="icon-stop" viewBox="0 0 24 24" fill="currentColor" hidden aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
                 </svg>
               </button>
             </div>
           </div>
-        </form>
-
-        <!-- Home Suggestion Pills (4 Ultra-clean Pills) -->
-        <div class="gemini-prompt-pills" id="gemini-prompt-pills">
-          <button type="button" class="gemini-pill" data-prompt="Điều kiện xét học bổng khuyến khích học tập (KKHT) và tiêu chuẩn điểm rèn luyện tại Đại học Nguyễn Trãi như thế nào?">
-            🎓 Xét học bổng KKHT
-          </button>
-          <button type="button" class="gemini-pill" data-prompt="Quy định về số tín chỉ tối thiểu, tối đa mỗi học kỳ, quy trình đăng ký học lại và cải thiện điểm tại NTU?">
-            📅 Đăng ký tín chỉ & Học lại
-          </button>
-          <button type="button" class="gemini-pill" data-prompt="Sinh viên bị cảnh báo học vụ khi nào và quy định về việc bảo lưu kết quả học tập, thời hạn đóng học phí tại NTU?">
-            ⚖️ Cảnh báo học vụ
-          </button>
-          <button type="button" class="gemini-pill" data-prompt="Điều kiện để sinh viên được nhận đồ án khóa luận tốt nghiệp và chuẩn đầu ra Ngoại ngữ, Tin học tại Đại học Nguyễn Trãi?">
-            🏆 Điều kiện tốt nghiệp
-          </button>
         </div>
 
-        <div class="input-disclaimer" id="input-disclaimer">
-          NTU EduBot có thể mắc lỗi. Hãy kiểm tra lại các trích dẫn quy chế quan trọng.
-        </div>
+        <p class="composer-footnote">
+          Enter để gửi · Shift+Enter để xuống dòng · Thông tin có trích dẫn điều khoản để sinh viên đối chiếu.
+        </p>
       </div>
     </main>
   </div>
 
-  <!-- ====================================================================
-       MODAL 1: CITATION PREVIEW MODAL (Click xem nguyên văn Điều/Khoản)
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-citation" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-citation-dialog" role="dialog" aria-modal="true">
+  <!-- Modal: Đăng nhập Sinh viên (MSSV) -->
+  <div id="modal-login" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-login-title" hidden>
+    <div class="modal-dialog">
       <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon">📖</span>
-          <div>
-            <h3 class="modal-title" id="citation-modal-doc-title">Quy chế Đào tạo NTU</h3>
-            <div class="modal-subtitle" id="citation-modal-location">Căn cứ pháp lý trích dẫn</div>
+        <h2 id="modal-login-title" class="modal-title">Hồ sơ Sinh viên NTU</h2>
+        <button class="icon-btn modal-close-btn" type="button" data-close-modal="modal-login" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <form id="form-student-login">
+        <div class="modal-body">
+          <div id="login-context-notice" class="inline-notice" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="16" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12.01" y2="8" />
+            </svg>
+            <span id="login-context-text"></span>
+          </div>
+
+          <div id="student-login-error" class="inline-notice is-error" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+            <span id="student-login-error-text"></span>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="input-student-id">
+              Mã số sinh viên (MSSV)<span class="req">*</span>
+            </label>
+            <input
+              id="input-student-id"
+              name="student_id"
+              class="form-input mono-num"
+              type="text"
+              maxlength="64"
+              autocomplete="username"
+              placeholder="Ví dụ: 22DTH1001"
+              required
+            />
+            <p class="form-hint">Dùng để xác thực chủ sở hữu lịch sử trò chuyện và tài liệu cá nhân.</p>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="input-student-pin">
+              Mã PIN sinh viên<span class="req">*</span>
+            </label>
+            <div class="admin-pin-wrap">
+              <input
+                id="input-student-pin"
+                name="pin"
+                class="form-input mono-num"
+                type="password"
+                maxlength="64"
+                autocomplete="current-password"
+                placeholder="Nhập mã PIN (mặc định demo: 123456)"
+                required
+              />
+              <button
+                id="btn-toggle-student-pin"
+                class="icon-btn admin-pin-toggle"
+                type="button"
+                title="Hiện hoặc ẩn mã PIN"
+                aria-label="Hiện hoặc ẩn mã PIN"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+              </button>
+            </div>
+            <p class="form-hint">Bảo vệ bằng Signed HMAC Token &amp; HttpOnly cookie (PIN mặc định demo: <code class="mono-num">123456</code>).</p>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="input-student-name">Họ và tên</label>
+            <input
+              id="input-student-name"
+              name="full_name"
+              class="form-input"
+              type="text"
+              maxlength="120"
+              autocomplete="name"
+              placeholder="Ví dụ: Nguyễn Văn An"
+            />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="input-student-faculty">Khoa / Ngành đào tạo</label>
+            <select id="input-student-faculty" name="faculty" class="form-select">
+              <option value="Công nghệ Thông tin">Công nghệ Thông tin</option>
+              <option value="Kinh tế & Quản trị">Kinh tế &amp; Quản trị</option>
+              <option value="Truyền thông">Truyền thông</option>
+              <option value="Ngôn ngữ & Văn hóa">Ngôn ngữ &amp; Văn hóa</option>
+              <option value="Du lịch - Khách sạn">Du lịch - Khách sạn</option>
+              <option value="Kiến trúc & Mỹ thuật">Kiến trúc &amp; Mỹ thuật</option>
+            </select>
           </div>
         </div>
-        <button type="button" class="btn-close-modal" id="btn-close-citation" aria-label="Đóng">&times;</button>
-      </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-close-modal="modal-login">Để sau</button>
+          <button id="btn-submit-login" class="btn btn-primary" type="submit">Đăng nhập Sinh viên</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
+  <!-- Modal: Tính GPA nhanh -->
+  <div id="modal-gpa" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-gpa-title" hidden>
+    <div class="modal-dialog modal-dialog-lg">
+      <div class="modal-header">
+        <h2 id="modal-gpa-title" class="modal-title">Tính điểm GPA &amp; Xét học bổng NTU</h2>
+        <button class="icon-btn modal-close-btn" type="button" data-close-modal="modal-gpa" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
       <div class="modal-body">
-        <div class="citation-meta-bar">
-          <span class="meta-tag match-score" id="citation-modal-score">Độ tin cậy: 95.5%</span>
-          <span class="meta-tag file-tag" id="citation-modal-filename">quy_che_dao_tao_ntu.txt</span>
+        <div class="gpa-toolbar">
+          <span id="gpa-formula-badge" class="badge badge-blue mono-num">Trọng số: 40% QT · 60% Thi</span>
+          <div style="display:flex; gap:8px;">
+            <button id="btn-gpa-sample" class="btn btn-secondary btn-sm" type="button">Điền mẫu thử</button>
+            <button id="btn-gpa-add-row" class="btn btn-primary btn-sm" type="button">+ Thêm học phần</button>
+          </div>
         </div>
-        <div class="citation-content-box" id="citation-modal-content">
-          <!-- Full regulation content with keyword highlighting -->
-        </div>
-      </div>
 
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">GPA (Hệ 4.0)</div>
+            <div id="gpa-val-4" class="kpi-value mono-num">0,00</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">ĐTB (Hệ 10)</div>
+            <div id="gpa-val-10" class="kpi-value mono-num">0,00</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Tổng tín chỉ</div>
+            <div id="gpa-val-credits" class="kpi-value mono-num">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Xếp loại</div>
+            <div id="gpa-val-rank" class="kpi-value" style="font-size:16px;">Chưa có dữ liệu</div>
+          </div>
+        </div>
+
+        <div id="gpa-standing-box" class="gpa-standing-box">
+          Nhập điểm các học phần bên dưới để xem mức xét học bổng KKHT và cảnh báo học vụ.
+        </div>
+
+        <div class="gpa-inputs-strip" style="margin-top:14px;">
+          <label class="gpa-drl-field" for="gpa-drl-input">
+            <span>Điểm rèn luyện (ĐRL):</span>
+            <input id="gpa-drl-input" class="form-input mono-num" type="number" min="0" max="100" value="85" />
+          </label>
+          <label class="form-check">
+            <input id="gpa-sem1-check" type="checkbox" />
+            <span>Đang xét Học kỳ 1 năm nhất</span>
+          </label>
+        </div>
+
+        <div class="gpa-rows-header" aria-hidden="true">
+          <span>Tên học phần</span>
+          <span>Tín chỉ</span>
+          <span>Quá trình</span>
+          <span>Cuối kỳ</span>
+          <span style="text-align:center;">Điểm chữ</span>
+          <span></span>
+        </div>
+        <div id="gpa-rows" class="gpa-rows-list"></div>
+
+        <details class="gpa-scale-details">
+          <summary>Xem bảng quy đổi thang điểm &amp; ngưỡng học bổng hiện hành</summary>
+          <div class="table-scroll-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Điểm chữ</th>
+                  <th>Thang 10</th>
+                  <th>Thang 4</th>
+                  <th>Xếp loại</th>
+                </tr>
+              </thead>
+              <tbody id="gpa-scale-body"></tbody>
+            </table>
+          </div>
+        </details>
+      </div>
       <div class="modal-footer">
-        <button type="button" class="btn-modal-action btn-copy-action" id="btn-copy-citation">
-          <span>📋 Sao chép trích dẫn</span>
-        </button>
-        <button type="button" class="btn-modal-action btn-dismiss-action" id="btn-dismiss-citation">Đóng</button>
+        <button class="btn btn-secondary" type="button" data-close-modal="modal-gpa">Đóng</button>
       </div>
     </div>
   </div>
 
-  <!-- ====================================================================
-       MODAL 2: ACADEMIC GPA & SCHOLARSHIP CALCULATOR (Tiện ích sinh viên)
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-gpa-calc" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-calc-dialog" role="dialog" aria-modal="true">
+  <!-- Modal: Đọc chi tiết tài liệu / trích dẫn -->
+  <div id="modal-doc-detail" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-doc-detail-title" hidden>
+    <div class="modal-dialog modal-dialog-lg">
       <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon">🧮</span>
-          <div>
-            <h3 class="modal-title">Công cụ Tính điểm & Xét Học bổng NTU</h3>
-            <div class="modal-subtitle">Đối chiếu tự động theo Quy chế Đào tạo tín chỉ Trường Đại học Nguyễn Trãi</div>
-          </div>
-        </div>
-        <button type="button" class="btn-close-modal" id="btn-close-gpa-calc" aria-label="Đóng">&times;</button>
+        <h2 id="modal-doc-detail-title" class="modal-title">Chi tiết tài liệu</h2>
+        <button class="icon-btn modal-close-btn" type="button" data-close-modal="modal-doc-detail" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
       </div>
-
-      <div class="modal-body calc-modal-body">
-        <div class="calc-columns">
-          <!-- Form Inputs -->
-          <div class="calc-form-card">
-            <h4 class="card-heading">📝 Thông tin học kỳ của bạn</h4>
-            
-            <div class="calc-form-group">
-              <label for="input-calc-gpa">Điểm TB học kỳ (ĐTBCHK Thang 4):</label>
-              <input type="number" id="input-calc-gpa" class="calc-input" min="0" max="4.0" step="0.05" value="3.25" placeholder="0.00 - 4.00">
-            </div>
-
-            <div class="calc-form-group">
-              <label for="input-calc-drl">Điểm rèn luyện (Thang 100):</label>
-              <input type="number" id="input-calc-drl" class="calc-input" min="0" max="100" step="1" value="85" placeholder="0 - 100">
-            </div>
-
-            <div class="calc-form-group">
-              <label for="input-calc-credits">Số tín chỉ tích lũy trong kỳ:</label>
-              <input type="number" id="input-calc-credits" class="calc-input" min="0" max="30" step="1" value="16" placeholder="Tối thiểu 15 TC để xét HB">
-            </div>
-
-            <div class="calc-form-group">
-              <label for="select-calc-year">Năm học hiện tại của bạn:</label>
-              <select id="select-calc-year" class="calc-select">
-                <option value="1">Năm thứ nhất (Năm 1)</option>
-                <option value="2" selected>Năm thứ hai (Năm 2)</option>
-                <option value="3">Năm thứ ba (Năm 3)</option>
-                <option value="4">Năm thứ tư (Năm 4 / Năm cuối)</option>
-              </select>
-            </div>
-
-            <div class="calc-checkbox-group">
-              <label class="custom-checkbox">
-                <input type="checkbox" id="check-has-fail">
-                <span class="checkmark"></span>
-                <span>Có môn điểm dưới C (D+, D, F) hoặc thi lại trong kỳ</span>
-              </label>
-            </div>
-
-            <!-- Quick Grade 10 to 4 Converter -->
-            <div class="quick-convert-box">
-              <div class="quick-convert-title">
-                <span>🔄 Quy đổi nhanh Thang 10 ⇄ Thang 4 & Điểm chữ</span>
-              </div>
-              <div class="quick-convert-inputs">
-                <input type="number" id="input-score-10" class="score-10-input" min="0" max="10" step="0.1" value="7.5" placeholder="Điểm hệ 10">
-                <span class="convert-arrow">➔</span>
-                <div class="convert-badge" id="convert-result-badge">Điểm B (3.0) - Loại Khá</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Analysis & Results -->
-          <div class="calc-result-card">
-            <h4 class="card-heading">📊 Kết quả Đối chiếu Quy chế NTU</h4>
-
-            <!-- Scholarship Card -->
-            <div class="result-box scholarship-box" id="scholarship-result-box">
-              <div class="result-badge-row">
-                <span class="result-title">Xét Học bổng KKHT (Điều 12, 13):</span>
-                <span class="badge-status status-good" id="scholarship-badge">Học bổng Giỏi</span>
-              </div>
-              <div class="result-detail" id="scholarship-detail">
-                Đạt tiêu chuẩn học bổng Giỏi - Hỗ trợ 100% học phí của ngành trong kỳ.
-              </div>
-            </div>
-
-            <!-- Warning Card -->
-            <div class="result-box warning-box" id="warning-result-box">
-              <div class="result-badge-row">
-                <span class="result-title">Tình trạng Học vụ (Điều 7):</span>
-                <span class="badge-status status-safe" id="warning-badge">Học lực An toàn</span>
-              </div>
-              <div class="result-detail" id="warning-detail">
-                Điểm TBHK 3.25 trên ngưỡng an toàn. Tiếp tục phát huy kết quả tốt!
-              </div>
-            </div>
-
-            <!-- Reference Table -->
-            <div class="grade-table-wrapper">
-              <div class="grade-table-title">Bảng chuẩn quy đổi Thang điểm NTU (Điều 4)</div>
-              <table class="mini-grade-table">
-                <thead>
-                  <tr><th>Thang 10</th><th>Điểm chữ</th><th>Thang 4</th><th>Xếp loại</th></tr>
-                </thead>
-                <tbody>
-                  <tr id="row-grade-a"><td>8.5 - 10.0</td><td><strong>A</strong></td><td>4.0</td><td>Giỏi / Xuất sắc</td></tr>
-                  <tr id="row-grade-bp"><td>8.0 - 8.4</td><td><strong>B+</strong></td><td>3.5</td><td>Khá giỏi</td></tr>
-                  <tr id="row-grade-b"><td>7.0 - 7.9</td><td><strong>B</strong></td><td>3.0</td><td>Khá</td></tr>
-                  <tr id="row-grade-cp"><td>6.5 - 6.9</td><td><strong>C+</strong></td><td>2.5</td><td>Trung bình khá</td></tr>
-                  <tr id="row-grade-c"><td>5.5 - 6.4</td><td><strong>C</strong></td><td>2.0</td><td>Trung bình</td></tr>
-                  <tr id="row-grade-dp"><td>5.0 - 5.4</td><td><strong>D+</strong></td><td>1.5</td><td>Trung bình yếu</td></tr>
-                  <tr id="row-grade-d"><td>4.0 - 4.9</td><td><strong>D</strong></td><td>1.0</td><td>Đạt</td></tr>
-                  <tr id="row-grade-f"><td>&lt; 4.0</td><td><strong>F</strong></td><td>0.0</td><td>Kém (Học lại)</td></tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
+      <div class="modal-body">
+        <div class="doc-detail-meta">
+          <span id="doc-detail-scope-badge" class="badge badge-blue">Quy chế NTU</span>
+          <span id="doc-detail-filename" class="badge badge-neutral"></span>
+          <span id="doc-detail-chunks" class="badge badge-neutral mono-num"></span>
         </div>
-      </div>
 
+        <div id="doc-detail-excerpt-box" class="doc-excerpt-box" hidden>
+          <div id="doc-detail-excerpt-title" class="doc-excerpt-title">Đoạn trích dẫn liên quan</div>
+          <div id="doc-detail-excerpt-text"></div>
+        </div>
+
+        <div id="doc-detail-content" class="doc-reader-content">Đang tải nội dung tài liệu...</div>
+      </div>
       <div class="modal-footer">
-        <button type="button" class="btn-modal-action btn-dismiss-action" id="btn-dismiss-gpa-calc">Đóng</button>
+        <a id="doc-detail-file-link" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer" hidden>
+          Mở tệp gốc
+        </a>
+        <button class="btn btn-primary" type="button" data-close-modal="modal-doc-detail">Đóng</button>
       </div>
     </div>
   </div>
 
-  <!-- ====================================================================
-       MODAL 3: LIVE CAMERA & SMARTPHONE DOCUMENT SCANNER
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-camera-scanner" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-scanner-dialog" role="dialog" aria-modal="true">
+  <!-- Modal: Tài liệu cá nhân của Sinh viên -->
+  <div id="modal-my-docs" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-my-docs-title" hidden>
+    <div class="modal-dialog modal-dialog-lg">
       <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon">📸</span>
-          <div>
-            <h3 class="modal-title">Live Document Scanner</h3>
-            <div class="modal-subtitle">Căn chỉnh trang văn bản quy chế trong khung A4 để OCR rõ nét nhất</div>
-          </div>
-        </div>
-        <button type="button" class="btn-close-modal" id="btn-close-scanner" aria-label="Đóng">&times;</button>
-      </div>
-
-      <div class="modal-body scanner-modal-body">
-        <!-- Live Video View with Viewfinder & Laser -->
-        <div class="scanner-view-container" id="scanner-view-container">
-          <video id="camera-stream" autoplay playsinline muted></video>
-          <div class="scanner-viewfinder">
-            <div class="viewfinder-corner top-left"></div>
-            <div class="viewfinder-corner top-right"></div>
-            <div class="viewfinder-corner bottom-left"></div>
-            <div class="viewfinder-corner bottom-right"></div>
-            <div class="scanner-laser"></div>
-            <div class="viewfinder-hint">Đặt trang giấy văn bản nằm gọn trong khung A4</div>
-          </div>
-          <canvas id="camera-canvas" style="display:none;"></canvas>
-        </div>
-
-        <!-- Captured Snapshot Preview View (Shown right after capture) -->
-        <div id="scanner-snapshot-view" class="scanner-snapshot-view" style="display:none;">
-          <img id="scanner-snapshot-img" alt="Ảnh chụp tài liệu" class="scanner-snapshot-img">
-          <div class="snapshot-status-bar">
-            <span>✓ Đã chụp khung hình tài liệu rõ nét</span>
-            <button type="button" id="btn-retake-scan" class="btn-retake-scan">🔄 Chụp lại</button>
-          </div>
-        </div>
-
-        <!-- Document Title Input -->
-        <div class="scanner-input-group">
-          <label for="scanner-doc-title">Tên quy chế / tài liệu:</label>
-          <input type="text" id="scanner-doc-title" class="calc-input" placeholder="VD: Quy chế Đào tạo 2026 - Trang 1">
-        </div>
-      </div>
-
-      <div class="modal-footer scanner-modal-footer">
-        <button type="button" id="btn-switch-camera" class="btn-modal-action btn-copy-action" title="Đổi camera Trước / Sau">
-          <span>🔄 Đổi Camera</span>
-        </button>
-        <button type="button" id="btn-capture-scan" class="btn-modal-action btn-capture-action">
-          <span>📸 Chụp & Nhận diện chữ (OCR)</span>
-        </button>
-        <button type="button" id="btn-confirm-upload-scan" class="btn-modal-action btn-dismiss-action" style="display:none;">
-          <span>🚀 Nạp vào Kho Tri thức</span>
+        <h2 id="modal-my-docs-title" class="modal-title">Tài liệu cá nhân đã nạp</h2>
+        <button class="icon-btn modal-close-btn" type="button" data-close-modal="modal-my-docs" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
         </button>
       </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       MODAL 4: RENAME CHAT SESSION MODAL
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-rename-session" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-rename-dialog" role="dialog" aria-modal="true">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon">✏️</span>
-          <div>
-            <h3 class="modal-title">Đổi tên cuộc trò chuyện</h3>
-            <div class="modal-subtitle">Nhập tiêu đề gợi nhớ cho phiên tư vấn học vụ này</div>
-          </div>
-        </div>
-        <button type="button" class="btn-close-modal" id="btn-close-rename" aria-label="Đóng">&times;</button>
+      <div class="modal-body">
+        <div id="my-docs-list" class="my-docs-list"></div>
       </div>
-
-      <div class="modal-body" style="padding: 16px 20px;">
-        <div class="scanner-input-group">
-          <label for="input-session-rename">Tiêu đề cuộc trò chuyện:</label>
-          <input 
-            type="text" 
-            id="input-session-rename" 
-            class="calc-input" 
-            placeholder="Nhập tên mới (VD: Hỏi về Học bổng KKHT kỳ 1)..." 
-            maxlength="80"
-          >
-        </div>
-      </div>
-
-      <div class="modal-footer" style="padding: 12px 20px;">
-        <button type="button" class="btn-modal-action btn-dismiss-action" id="btn-cancel-rename">Hủy</button>
-        <button type="button" class="btn-modal-action btn-copy-action" id="btn-confirm-rename">Lưu thay đổi</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       MODAL 5: REGULATION DOCUMENTS LIBRARY MODAL (Thư viện Quy chế NTU)
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-docs-library" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-docs-dialog" role="dialog" aria-modal="true">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-              <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-            </svg>
-          </span>
-          <div>
-            <h3 class="modal-title">Thư viện Quy chế Học vụ NTU</h3>
-            <div class="modal-subtitle">Quản lý các tài liệu quy chế đã được vector hóa và lập chỉ mục trong MongoDB</div>
-          </div>
-        </div>
-        <button type="button" class="btn-close-modal" id="btn-close-docs-modal" aria-label="Đóng">&times;</button>
-      </div>
-
-      <div class="modal-body docs-modal-body">
-        <!-- Quick Upload Dropzone inside Modal -->
-        <div class="docs-modal-upload-card">
-          <h4 class="card-heading">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:6px;">
-              <line x1="12" y1="5" x2="12" y2="19"></line>
-              <line x1="5" y1="12" x2="19" y2="12"></line>
-            </svg>
-            Nạp thêm tài liệu quy chế mới
-          </h4>
-          <div class="docs-upload-row">
-            <input 
-              type="text" 
-              id="doc-title-input" 
-              class="calc-input" 
-              placeholder="Tiêu đề quy chế (VD: Quy chế Đào tạo 2026)..."
-            >
-            <button type="button" id="btn-choose-file-modal" class="btn-modal-action btn-copy-action">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;">
-                <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l7.88-7.88"/>
-              </svg>
-              <span>Chọn tệp quy chế</span>
-            </button>
-            <input type="file" id="file-input" accept=".pdf,.txt,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mp3,.wav" style="display:none;">
-            <button type="button" id="btn-upload" class="btn-modal-action btn-titan-action" disabled>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="margin-right:6px;">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-                <polyline points="17 8 12 3 7 8"></polyline>
-                <line x1="12" y1="3" x2="12" y2="15"></line>
-              </svg>
-              <span>Nạp vào Kho Tri thức</span>
-            </button>
-          </div>
-          <div class="dropzone-hint" id="dropzone-text">Hỗ trợ PDF, Text, Ảnh Scan OCR hoặc Video/Audio bài giảng.</div>
-        </div>
-
-        <!-- Ingested Documents List -->
-        <div class="docs-modal-list-section">
-          <div class="docs-modal-list-header">
-            <span>Danh mục tài liệu hiện có:</span>
-            <span class="badge-count" id="doc-count-badge">0</span>
-          </div>
-          <div class="documents-container" id="documents-list">
-            <div style="font-size:0.85rem; color:#8e918f; padding:16px 0; text-align:center;">Đang tải danh mục quy chế...</div>
-          </div>
-        </div>
-      </div>
-
       <div class="modal-footer">
-        <button type="button" class="btn-modal-action btn-dismiss-action" id="btn-dismiss-docs-modal">Đóng</button>
+        <button class="btn btn-secondary" type="button" data-close-modal="modal-my-docs">Đóng</button>
       </div>
     </div>
   </div>
 
-  <!-- Toast Notifications Container -->
-  <div class="toast-container" id="toast-container"></div>
-
-  <!-- ====================================================================
-       MODAL 6: CONFIRM DELETE HISTORY (Quiet Luxury - Zero Red)
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-confirm-delete" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-confirm-dialog" role="dialog" aria-modal="true">
+  <!-- Modal: Xác nhận thao tác -->
+  <div id="modal-confirm" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-title" hidden>
+    <div class="modal-dialog">
       <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon modal-icon-champagne">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="3 6 5 6 21 6"></polyline>
-              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-              <line x1="10" y1="11" x2="10" y2="17"></line>
-              <line x1="14" y1="11" x2="14" y2="17"></line>
-            </svg>
-          </span>
-          <div>
-            <h3 class="modal-title">Xóa cuộc trò chuyện?</h3>
-            <div class="modal-subtitle">Hội thoại này sẽ được gỡ khỏi danh sách lịch sử.</div>
-          </div>
-        </div>
+        <h2 id="confirm-title" class="modal-title">Xác nhận</h2>
+        <button class="icon-btn modal-close-btn" type="button" data-close-modal="modal-confirm" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
       </div>
-      <div class="modal-body" style="padding: 16px 20px;">
-        <div class="confirm-delete-preview">
-          <div class="confirm-session-name-wrap">
-            <span class="confirm-session-icon">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-              </svg>
-            </span>
-            <span class="confirm-session-title" id="confirm-delete-session-name">Cuộc trò chuyện</span>
-          </div>
-        </div>
+      <div class="modal-body">
+        <p id="confirm-message" style="margin:0; color:var(--text-secondary);"></p>
       </div>
-      <div class="modal-footer" style="padding: 12px 20px;">
-        <button type="button" class="btn-modal-action btn-dismiss-action" id="btn-cancel-delete-history">Giữ lại</button>
-        <button type="button" class="btn-modal-action btn-titan-action" id="btn-confirm-delete-history">Xác nhận xóa</button>
+      <div class="modal-footer">
+        <button id="btn-confirm-cancel" class="btn btn-secondary" type="button" data-close-modal="modal-confirm">Hủy</button>
+        <button id="btn-confirm-ok" class="btn btn-danger" type="button">Xác nhận</button>
       </div>
     </div>
   </div>
 
-  <!-- ====================================================================
-       MODAL 7: VIEW STUDENT DOCUMENT CONTENT
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-doc-content" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-doc-content-dialog" role="dialog" aria-modal="true">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <polyline points="14 2 14 8 20 8"></polyline>
-              <line x1="16" y1="13" x2="8" y2="13"></line>
-              <line x1="16" y1="17" x2="8" y2="17"></line>
-              <polyline points="10 9 9 9 8 9"></polyline>
-            </svg>
-          </span>
-          <div>
-            <h3 class="modal-title" id="doc-content-modal-title">Xem nội dung tài liệu</h3>
-            <div class="modal-subtitle" id="doc-content-modal-meta">Tài liệu sinh viên</div>
-          </div>
-        </div>
-        <button type="button" class="btn-close-modal" id="btn-close-doc-content" aria-label="Đóng">&times;</button>
-      </div>
-      <div class="modal-body" style="padding: 16px 20px;">
-        <div class="doc-content-scroll-box" id="doc-content-text-box">
-          <div class="doc-content-loading">Đang tải nội dung tài liệu...</div>
-        </div>
-      </div>
-      <div class="modal-footer" style="padding: 12px 20px;">
-        <button type="button" class="btn-modal-action btn-dismiss-action" id="btn-close-doc-content-footer">Đóng</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       MODAL 8: STUDENT SETTINGS & PROFILE (MSSV, TTS Speed, etc.)
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-student-settings" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-settings-dialog" role="dialog" aria-modal="true">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3"></circle>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
-            </svg>
-          </span>
-          <div>
-            <h3 class="modal-title">Cài đặt &amp; Hồ sơ Sinh viên</h3>
-            <div class="modal-subtitle">Tùy chỉnh NTU EduBot theo thông tin cá nhân</div>
-          </div>
-        </div>
-        <button type="button" class="btn-close-modal" id="btn-close-student-settings" aria-label="Đóng">&times;</button>
-      </div>
-      <div class="modal-body" style="padding: 16px 20px;">
-        <!-- MSSV Field -->
-        <div class="settings-section">
-          <div class="settings-section-title">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:6px;">
-              <path d="M22 10v6M2 10l10-5 10 5-10 5z"/>
-              <path d="M6 12v5c3 3 9 3 12 0v-5"/>
-            </svg>
-            Mã số sinh viên (MSSV)
-          </div>
-          <div class="settings-field-row">
-            <input 
-              type="text" 
-              id="input-student-mssv" 
-              class="calc-input settings-input" 
-              placeholder="Nhập MSSV của bạn (VD: 2021001234)..."
-              maxlength="20"
-            >
-            <button type="button" class="btn-modal-action btn-titan-action" id="btn-save-mssv">Lưu MSSV</button>
-          </div>
-          <div class="settings-hint">MSSV giúp tách biệt lịch sử chat và tài liệu riêng giữa các sinh viên trên cùng thiết bị.</div>
-        </div>
-
-        <!-- TTS Speed -->
-        <div class="settings-section">
-          <div class="settings-section-title">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:6px;">
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-            </svg>
-            Tốc độ đọc giọng nói (TTS)
-          </div>
-          <div class="settings-field-row">
-            <input type="range" id="range-tts-speed" min="0.5" max="2.0" step="0.1" value="1.0" class="range-slider">
-            <span class="range-label" id="tts-speed-label">1.0x</span>
-          </div>
-          <div class="settings-hint">Tốc độ 1.0x là bình thường. Tăng lên để nghe nhanh hơn.</div>
-        </div>
-
-        <!-- Clear Personal History -->
-        <div class="settings-section settings-privacy-zone">
-          <div class="settings-section-title">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="display:inline-block; vertical-align:middle; margin-right:6px;">
-              <polyline points="3 6 5 6 21 6"></polyline>
-              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-            </svg>
-            Quản lý dữ liệu lưu trữ
-          </div>
-          <button type="button" class="btn-modal-action btn-titan-action" id="btn-clear-all-history" style="width:100%;">
-            Xóa toàn bộ lịch sử trò chuyện
-          </button>
-          <div class="settings-hint">Toàn bộ phiên trò chuyện của MSSV này sẽ được gỡ khỏi bộ nhớ cục bộ.</div>
-        </div>
-      </div>
-      <div class="modal-footer" style="padding: 12px 20px;">
-        <button type="button" class="btn-modal-action btn-dismiss-action" id="btn-close-settings-footer">Đóng</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ====================================================================
-       MODAL 9: RENAME STUDENT DOCUMENT
-       ==================================================================== -->
-  <div class="modal-backdrop" id="modal-rename-doc" style="display:none;" aria-hidden="true">
-    <div class="modal-dialog modal-rename-dialog" role="dialog" aria-modal="true">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <span class="modal-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 20h9"></path>
-              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-            </svg>
-          </span>
-          <div>
-            <h3 class="modal-title">Sửa tên tài liệu</h3>
-            <div class="modal-subtitle">Cập nhật tiêu đề hiển thị cho tài liệu của bạn</div>
-          </div>
-        </div>
-        <button type="button" class="btn-close-modal" id="btn-close-rename-doc" aria-label="Đóng">&times;</button>
-      </div>
-      <div class="modal-body" style="padding: 16px 20px;">
-        <div class="scanner-input-group">
-          <label for="input-doc-rename">Tiêu đề mới:</label>
-          <input 
-            type="text" 
-            id="input-doc-rename" 
-            class="calc-input" 
-            placeholder="Nhập tên mới cho tài liệu..."
-            maxlength="100"
-          >
-        </div>
-      </div>
-      <div class="modal-footer" style="padding: 12px 20px;">
-        <button type="button" class="btn-modal-action btn-dismiss-action" id="btn-cancel-rename-doc">Hủy</button>
-        <button type="button" class="btn-modal-action btn-titan-action" id="btn-confirm-rename-doc">Lưu tên mới</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Frontend Scripts -->
-  <script src="/js/api.js"></script>
-  <script src="/js/voice.js"></script>
-  <script src="/js/main.js"></script>
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 </body>
 </html>

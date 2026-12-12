@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#005BAA" />
+  <title>Quản trị Quy chế · NTU EduBot</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23005BAA'/%3E%3Cpath d='M8 22V10h3.2l5.6 7.4V10H20v12h-3.1l-5.7-7.5V22H8z' fill='%23fff'/%3E%3Ccircle cx='24' cy='10' r='2.5' fill='%23D91F26'/%3E%3C/svg%3E"
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/css/style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/Flip.min.js" defer></script>
+  <script type="module" src="/js/admin.js"></script>
+</head>
+<body class="admin-body">
+  <!-- Initial Auth Check Shell (prevents leaking dashboard DOM before verification) -->
+  <div id="admin-boot" class="admin-boot" role="status" aria-live="polite">
+    <svg class="admin-boot-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+    </svg>
+    <span>Đang kiểm tra phiên Giáo vụ...</span>
+  </div>
+
+  <!-- PIN Gate -->
+  <section id="admin-gate" class="admin-gate" aria-labelledby="admin-gate-title" hidden>
+    <div class="admin-gate-card">
+      <div class="admin-gate-brand">
+        <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#005BAA" />
+          <path d="M8.5 22.5V9.5h3.1l5.7 7.6V9.5h3.2v13h-3l-5.8-7.7v7.7H8.5z" fill="#FFFFFF" />
+          <circle cx="24.5" cy="9.5" r="2.4" fill="#D91F26" />
+        </svg>
+        <div>
+          <h1 id="admin-gate-title" class="admin-gate-title">Cổng Giáo vụ NTU EduBot</h1>
+          <p class="admin-gate-subtitle">Xác thực mã PIN để quản trị quy chế và GPA</p>
+        </div>
+      </div>
+
+      <div id="admin-gate-error" class="inline-notice is-error" role="alert" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10" />
+          <line x1="12" y1="8" x2="12" y2="12" />
+          <line x1="12" y1="16" x2="12.01" y2="16" />
+        </svg>
+        <span id="admin-gate-error-text"></span>
+      </div>
+
+      <form id="form-admin-login" autocomplete="off">
+        <div class="form-group">
+          <label class="form-label" for="admin-pin-input">
+            Mã PIN Giáo vụ<span class="req">*</span>
+          </label>
+          <div class="admin-pin-wrap">
+            <input
+              id="admin-pin-input"
+              name="pin"
+              class="form-input mono-num"
+              type="password"
+              inputmode="text"
+              autocomplete="current-password"
+              placeholder="Nhập mã PIN quản trị"
+              required
+            />
+            <button
+              id="btn-toggle-pin"
+              class="icon-btn admin-pin-toggle"
+              type="button"
+              title="Hiện hoặc ẩn mã PIN"
+              aria-label="Hiện hoặc ẩn mã PIN"
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+          <p class="form-hint">Bảo vệ bằng token HMAC và cookie HttpOnly.</p>
+        </div>
+
+        <div class="admin-gate-actions">
+          <button id="btn-admin-login-submit" class="btn btn-primary admin-gate-submit" type="submit">
+            Đăng nhập Cổng Giáo vụ
+          </button>
+          <a href="/" class="admin-gate-back">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" width="15" height="15" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12" />
+              <polyline points="12 19 5 12 12 5" />
+            </svg>
+            <span>Quay lại Cổng Sinh viên</span>
+          </a>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- Authenticated Admin Dashboard (Hidden until admin-me / admin-login succeeds) -->
+  <div id="admin-shell" class="admin-shell" hidden>
+    <header class="admin-topbar">
+      <div class="admin-topbar-inner">
+        <div class="admin-topbar-left">
+          <a href="/" class="admin-back-link">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12" />
+              <polyline points="12 19 5 12 12 5" />
+            </svg>
+            <span>Quay lại Chat</span>
+          </a>
+          <span class="admin-topbar-sep" aria-hidden="true"></span>
+          <div class="admin-topbar-brand">
+            <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+              <rect width="32" height="32" rx="8" fill="#005BAA" />
+              <path d="M8.5 22.5V9.5h3.1l5.7 7.6V9.5h3.2v13h-3l-5.8-7.7v7.7H8.5z" fill="#FFFFFF" />
+              <circle cx="24.5" cy="9.5" r="2.4" fill="#D91F26" />
+            </svg>
+            <h1 class="admin-topbar-title">Quản trị Quy chế · NTU EduBot</h1>
+          </div>
+        </div>
+
+        <div class="admin-topbar-right">
+          <button
+            id="admin-health-pill"
+            class="admin-health-pill"
+            type="button"
+            title="Bấm để kiểm tra lại tình trạng MongoDB, Vector Store và Gemini API Keys"
+          >
+            <span class="admin-health-dot" aria-hidden="true"></span>
+            <span id="admin-health-text" class="mono-num">Đang kiểm tra hệ thống...</span>
+          </button>
+
+          <button id="btn-admin-logout" class="btn btn-secondary btn-sm" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+              <polyline points="16 17 21 12 16 7" />
+              <line x1="21" y1="12" x2="9" y2="12" />
+            </svg>
+            <span>Đăng xuất</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="admin-container">
+      <!-- 4 KPI Cards -->
+      <section class="admin-kpi-grid" aria-label="Thống kê hệ thống">
+        <div class="admin-kpi-card">
+          <div class="admin-kpi-top">
+            <span class="admin-kpi-label">Văn bản quy chế</span>
+            <svg class="admin-kpi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
+          </div>
+          <div id="kpi-total-docs" class="admin-kpi-value mono-num" data-value="0">0</div>
+          <div class="admin-kpi-hint">Tài liệu chính thức đang hiệu lực</div>
+        </div>
+
+        <div class="admin-kpi-card">
+          <div class="admin-kpi-top">
+            <span class="admin-kpi-label">Vector Chunks</span>
+            <svg class="admin-kpi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <ellipse cx="12" cy="5" rx="9" ry="3" />
+              <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" />
+              <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
+            </svg>
+          </div>
+          <div id="kpi-total-chunks" class="admin-kpi-value mono-num" data-value="0">0</div>
+          <div class="admin-kpi-hint">Đoạn trích phục vụ tra cứu RAG</div>
+        </div>
+
+        <button id="kpi-card-students" class="admin-kpi-card admin-kpi-btn" type="button">
+          <div class="admin-kpi-top">
+            <span class="admin-kpi-label">Sinh viên</span>
+            <svg class="admin-kpi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+          </div>
+          <div id="kpi-total-students" class="admin-kpi-value mono-num" data-value="0">0</div>
+          <div class="admin-kpi-hint">Xem danh sách sinh viên →</div>
+        </button>
+
+        <button id="kpi-card-sessions" class="admin-kpi-card admin-kpi-btn" type="button">
+          <div class="admin-kpi-top">
+            <span class="admin-kpi-label">Phiên tư vấn</span>
+            <svg class="admin-kpi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+          </div>
+          <div id="kpi-total-sessions" class="admin-kpi-value mono-num" data-value="0">0</div>
+          <div class="admin-kpi-hint">Xem phiên hội thoại gần đây →</div>
+        </button>
+      </section>
+
+      <!-- 2 Main Tabs with FLIP Sliding Pill -->
+      <div class="admin-tabs-wrap">
+        <nav id="admin-tabs" class="admin-tabs nav-tabs" role="tablist" aria-label="Chức năng quản trị">
+          <div id="admin-tab-pill" class="nav-pill" aria-hidden="true"></div>
+          <button
+            type="button"
+            role="tab"
+            class="admin-tab-btn nav-tab-btn is-active"
+            data-tab="docs"
+            aria-selected="true"
+          >
+            Kho Quy chế chính thức
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="admin-tab-btn nav-tab-btn"
+            data-tab="gpa"
+            aria-selected="false"
+          >
+            Cấu hình GPA &amp; Học bổng
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="admin-tab-btn nav-tab-btn"
+            data-tab="traces"
+            aria-selected="false"
+          >
+            Traces / Observability
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="admin-tab-btn nav-tab-btn"
+            data-tab="approvals"
+            aria-selected="false"
+          >
+            Phê duyệt HITL
+            <span id="admin-approvals-tab-badge" class="badge badge-amber mono-num" hidden>0</span>
+          </button>
+        </nav>
+      </div>
+
+      <!-- Tab 1: Kho Quy chế chính thức -->
+      <section id="panel-admin-docs" class="admin-repo-stack" role="tabpanel" aria-label="Kho Quy chế chính thức">
+        <div class="admin-panel">
+          <div class="admin-panel-head">
+            <div>
+              <h2 class="admin-panel-title">Nạp tài liệu quy chế mới</h2>
+              <p class="admin-panel-desc">Hỗ trợ PDF, Word (.docx/.doc), Excel/CSV, văn bản, ảnh chụp OCR và âm thanh/video.</p>
+            </div>
+            <button id="btn-admin-restore-seed" class="btn btn-secondary btn-sm" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="1 4 1 10 7 10" />
+                <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
+              </svg>
+              <span>Khôi phục 3 quy chế gốc</span>
+            </button>
+          </div>
+
+          <div class="admin-upload-layout">
+            <div
+              id="admin-dropzone"
+              class="admin-dropzone"
+              role="button"
+              tabindex="0"
+              aria-label="Kéo thả tệp tài liệu vào đây hoặc bấm để chọn tệp"
+            >
+              <svg class="admin-dropzone-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              <div class="admin-dropzone-title">Kéo thả tài liệu quy chế hoặc bấm để chọn tệp</div>
+              <div class="admin-dropzone-hint">
+                .pdf, .docx, .doc, .xlsx, .csv, .txt, .md, .png, .jpg, .webp, .mp4, .mp3, .wav (tối đa 50 MB)
+              </div>
+              <div id="admin-selected-file" class="admin-selected-file" hidden>
+                <span id="admin-selected-file-name" class="admin-selected-file-name"></span>
+                <button
+                  id="btn-clear-selected-file"
+                  type="button"
+                  class="doc-chip-btn"
+                  title="Bỏ chọn tệp"
+                  aria-label="Bỏ chọn tệp"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
+                </button>
+              </div>
+              <input
+                id="admin-file-input"
+                name="file"
+                type="file"
+                aria-label="Chọn tệp tài liệu quy chế"
+                accept=".pdf,.docx,.doc,.xlsx,.csv,.txt,.md,.json,.png,.jpg,.jpeg,.webp,.mp4,.webm,.mp3,.wav"
+                hidden
+              />
+              <input
+                id="admin-ocr-input"
+                name="ocr_file"
+                type="file"
+                aria-label="Chọn ảnh quét OCR"
+                accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                hidden
+              />
+            </div>
+
+            <div class="admin-upload-fields">
+              <div>
+                <div class="form-group">
+                  <label class="form-label" for="admin-doc-title">Tiêu đề hiển thị (tùy chọn)</label>
+                  <input
+                    id="admin-doc-title"
+                    name="title"
+                    class="form-input"
+                    type="text"
+                    maxlength="200"
+                    autocomplete="off"
+                    placeholder="Ví dụ: Quy chế Đào tạo tín chỉ NTU 2026"
+                  />
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label" for="admin-doc-category">Danh mục tra cứu</label>
+                  <select id="admin-doc-category" name="category" class="form-select" autocomplete="off">
+                    <option value="rules">Quy chế đào tạo (rules)</option>
+                    <option value="datn">Đồ án tốt nghiệp (datn)</option>
+                    <option value="dlib">Thư viện số DLib (dlib)</option>
+                    <option value="general">Thông báo / Chung (general)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <div id="admin-upload-status" class="inline-notice" hidden>
+                  <svg class="admin-boot-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                  </svg>
+                  <span id="admin-upload-status-text">Đang xử lý...</span>
+                </div>
+
+                <div class="admin-upload-actions">
+                  <button id="btn-admin-upload" class="btn btn-primary" type="button" disabled>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                      <polyline points="17 8 12 3 7 8" />
+                      <line x1="12" y1="3" x2="12" y2="15" />
+                    </svg>
+                    <span>Tải quy chế lên</span>
+                  </button>
+
+                  <button id="btn-admin-ocr" class="btn btn-secondary" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                      <circle cx="12" cy="13" r="4" />
+                    </svg>
+                    <span>Quét ảnh OCR</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="admin-panel">
+          <div class="admin-panel-head">
+            <div>
+              <h2 class="admin-panel-title">Danh mục Quy chế chính thức</h2>
+              <p class="admin-panel-desc">3 văn bản hạt giống của hệ thống được bảo vệ, không thể xóa nhầm.</p>
+            </div>
+            <span id="admin-docs-count" class="badge badge-blue mono-num">0 văn bản</span>
+          </div>
+
+          <div class="admin-docs-toolbar">
+            <input
+              id="admin-doc-search"
+              name="doc_search"
+              class="form-input admin-search-input"
+              type="search"
+              autocomplete="off"
+              placeholder="Tìm theo tiêu đề, tên tệp hoặc mã doc_id..."
+              aria-label="Tìm kiếm tài liệu quy chế"
+            />
+            <select id="admin-doc-filter-category" name="doc_filter_category" class="form-select admin-filter-select" autocomplete="off" aria-label="Lọc theo danh mục">
+              <option value="all">Tất cả danh mục</option>
+              <option value="rules">Quy chế đào tạo (rules)</option>
+              <option value="datn">Đồ án tốt nghiệp (datn)</option>
+              <option value="dlib">Thư viện số DLib (dlib)</option>
+              <option value="general">Thông báo / Chung (general)</option>
+            </select>
+            <button id="btn-refresh-docs" class="btn btn-secondary btn-sm" type="button">
+              Làm mới
+            </button>
+          </div>
+
+          <div class="table-scroll-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Văn bản quy chế</th>
+                  <th>Danh mục</th>
+                  <th>Số đoạn</th>
+                  <th>Phân quyền</th>
+                  <th>Thao tác</th>
+                </tr>
+              </thead>
+              <tbody id="admin-docs-tbody">
+                <tr>
+                  <td colspan="5" class="admin-table-empty">Đang tải danh mục quy chế...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 2: Cấu hình GPA & Học bổng -->
+      <section id="panel-admin-gpa" class="admin-gpa-stack" role="tabpanel" aria-label="Cấu hình GPA và Học bổng" hidden>
+        <div class="admin-panel">
+          <div class="admin-gpa-header">
+            <div>
+              <h2 class="admin-panel-title">Công thức tính điểm GPA &amp; Học bổng KKHT</h2>
+              <p id="admin-gpa-updated" class="admin-panel-desc">Đang tải cấu hình hiện hành...</p>
+            </div>
+            <div class="admin-gpa-actions">
+              <button id="btn-admin-gpa-reset" class="btn btn-secondary" type="button">
+                Khôi phục mặc định NTU
+              </button>
+              <button id="btn-admin-gpa-save" class="btn btn-primary" type="button">
+                Lưu cấu hình
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Trọng số học phần -->
+        <div class="admin-panel">
+          <div class="admin-panel-head">
+            <div>
+              <h3 class="admin-panel-title">Trọng số điểm học phần</h3>
+              <p class="admin-panel-desc">Tổng trọng số điểm quá trình và điểm thi kết thúc bắt buộc bằng 100%.</p>
+            </div>
+          </div>
+
+          <div class="admin-weights-grid">
+            <div class="form-group">
+              <label class="form-label" for="gpa-process-weight">Điểm quá trình (%)</label>
+              <input id="gpa-process-weight" name="process_weight" class="form-input mono-num" type="number" min="0" max="100" step="1" autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="gpa-final-weight">Điểm thi kết thúc (%)</label>
+              <input id="gpa-final-weight" name="final_weight" class="form-input mono-num" type="number" min="0" max="100" step="1" autocomplete="off" />
+            </div>
+            <div class="admin-weight-status">
+              <span id="admin-weight-sum-badge" class="badge badge-green mono-num">Tổng: 100%</span>
+            </div>
+          </div>
+
+          <div id="admin-weight-error" class="inline-notice is-error" style="margin-top:12px; margin-bottom:0;" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+            <span id="admin-weight-error-text"></span>
+          </div>
+        </div>
+
+        <!-- Bảng quy đổi thang điểm -->
+        <div class="admin-panel">
+          <div class="admin-panel-head">
+            <div>
+              <h3 class="admin-panel-title">Bảng quy đổi thang điểm 10 sang thang 4</h3>
+              <p class="admin-panel-desc">Dùng chung cho bộ tính GPA nhanh của sinh viên và hệ thống đối chiếu 3 trụ cột.</p>
+            </div>
+            <button id="btn-add-grade-row" class="btn btn-secondary btn-sm" type="button">+ Thêm bậc điểm</button>
+          </div>
+
+          <div class="table-scroll-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Điểm chữ</th>
+                  <th>Tối thiểu (10)</th>
+                  <th>Tối đa (10)</th>
+                  <th>Thang 4</th>
+                  <th>Nhãn xếp loại</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="admin-grade-scale-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Ngưỡng học bổng và cảnh báo học vụ -->
+        <div class="admin-panel">
+          <div class="admin-panel-head">
+            <div>
+              <h3 class="admin-panel-title">Ngưỡng xét Học bổng &amp; Cảnh báo học vụ</h3>
+              <p class="admin-panel-desc">Các mốc quy chuẩn dùng để tư vấn và đánh giá kết quả học tập từng học kỳ.</p>
+            </div>
+          </div>
+
+          <div class="admin-rules-grid">
+            <div class="admin-rule-group">
+              <h4 class="admin-rule-group-title">Điều kiện chung &amp; Tốt nghiệp</h4>
+              <div class="admin-rule-fields">
+                <div class="form-group">
+                  <label class="form-label" for="rule-min-credits">Số TC tối thiểu / kỳ</label>
+                  <input id="rule-min-credits" name="scholarship_rules[min_credits]" class="form-input mono-num" type="number" min="1" max="40" step="1" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="rule-trung-binh-gpa">GPA Trung bình (tốt nghiệp)</label>
+                  <input id="rule-trung-binh-gpa" name="scholarship_rules[trung_binh_gpa]" class="form-input mono-num" type="number" min="0" max="4" step="0.01" autocomplete="off" />
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-rule-group">
+              <h4 class="admin-rule-group-title">Học bổng Xuất sắc</h4>
+              <div class="admin-rule-fields">
+                <div class="form-group">
+                  <label class="form-label" for="rule-xs-gpa">GPA ≥</label>
+                  <input id="rule-xs-gpa" name="scholarship_rules[xuat_sac_gpa]" class="form-input mono-num" type="number" min="0" max="4" step="0.01" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="rule-xs-drl">ĐRL ≥</label>
+                  <input id="rule-xs-drl" name="scholarship_rules[xuat_sac_drl]" class="form-input mono-num" type="number" min="0" max="100" step="1" autocomplete="off" />
+                </div>
+                <div class="form-group admin-rule-span-2">
+                  <label class="form-label" for="rule-xs-reward">Mức khen thưởng</label>
+                  <input id="rule-xs-reward" name="scholarship_rules[xuat_sac_reward]" class="form-input" type="text" maxlength="100" autocomplete="off" />
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-rule-group">
+              <h4 class="admin-rule-group-title">Học bổng Giỏi</h4>
+              <div class="admin-rule-fields">
+                <div class="form-group">
+                  <label class="form-label" for="rule-gioi-gpa">GPA ≥</label>
+                  <input id="rule-gioi-gpa" name="scholarship_rules[gioi_gpa]" class="form-input mono-num" type="number" min="0" max="4" step="0.01" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="rule-gioi-drl">ĐRL ≥</label>
+                  <input id="rule-gioi-drl" name="scholarship_rules[gioi_drl]" class="form-input mono-num" type="number" min="0" max="100" step="1" autocomplete="off" />
+                </div>
+                <div class="form-group admin-rule-span-2">
+                  <label class="form-label" for="rule-gioi-reward">Mức khen thưởng</label>
+                  <input id="rule-gioi-reward" name="scholarship_rules[gioi_reward]" class="form-input" type="text" maxlength="100" autocomplete="off" />
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-rule-group">
+              <h4 class="admin-rule-group-title">Học bổng Khá</h4>
+              <div class="admin-rule-fields">
+                <div class="form-group">
+                  <label class="form-label" for="rule-kha-gpa">GPA ≥</label>
+                  <input id="rule-kha-gpa" name="scholarship_rules[kha_gpa]" class="form-input mono-num" type="number" min="0" max="4" step="0.01" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="rule-kha-drl">ĐRL ≥</label>
+                  <input id="rule-kha-drl" name="scholarship_rules[kha_drl]" class="form-input mono-num" type="number" min="0" max="100" step="1" autocomplete="off" />
+                </div>
+                <div class="form-group admin-rule-span-2">
+                  <label class="form-label" for="rule-kha-reward">Mức khen thưởng</label>
+                  <input id="rule-kha-reward" name="scholarship_rules[kha_reward]" class="form-input" type="text" maxlength="100" autocomplete="off" />
+                </div>
+              </div>
+            </div>
+
+            <div class="admin-rule-group admin-rule-span-2">
+              <h4 class="admin-rule-group-title">Ngưỡng Cảnh báo học vụ</h4>
+              <div class="admin-weights-grid">
+                <div class="form-group">
+                  <label class="form-label" for="rule-warn-sem1">GPA cảnh báo HK 1 (&lt;)</label>
+                  <input id="rule-warn-sem1" name="scholarship_rules[warning_gpa_sem1]" class="form-input mono-num" type="number" min="0" max="4" step="0.01" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="rule-warn-next">GPA cảnh báo các kỳ tiếp (&lt;)</label>
+                  <input id="rule-warn-next" name="scholarship_rules[warning_gpa_next]" class="form-input mono-num" type="number" min="0" max="4" step="0.01" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="rule-warn-f">Số tín chỉ điểm F tối đa</label>
+                  <input id="rule-warn-f" name="scholarship_rules[warning_max_f_credits]" class="form-input mono-num" type="number" min="1" max="100" step="1" autocomplete="off" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 3: OpenTelemetry Traces & Observability -->
+      <section id="panel-admin-traces" class="admin-traces-stack" role="tabpanel" aria-label="Traces và Observability" hidden>
+        <div class="admin-kpi-grid trace-kpi-grid" aria-label="Thống kê OpenTelemetry Traces">
+          <div class="admin-kpi-card admin-trace-kpi-card">
+            <div class="admin-kpi-top">
+              <span class="admin-kpi-label">Tổng lượt Trace</span>
+              <svg class="admin-kpi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+              </svg>
+            </div>
+            <div id="trace-kpi-count" class="admin-kpi-value mono-num" data-value="0">0</div>
+            <div id="trace-kpi-errors" class="admin-kpi-hint">0 lượt phát sinh lỗi</div>
+          </div>
+
+          <div class="admin-kpi-card admin-trace-kpi-card">
+            <div class="admin-kpi-top">
+              <span class="admin-kpi-label">Tổng Token LLM</span>
+              <svg class="admin-kpi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                <polyline points="2 17 12 22 22 17" />
+                <polyline points="2 12 12 17 22 12" />
+              </svg>
+            </div>
+            <div id="trace-kpi-tokens" class="admin-kpi-value mono-num" data-value="0">0</div>
+            <div id="trace-kpi-tokens-sub" class="admin-kpi-hint mono-num">In: 0 · Out: 0 · Cached: 0</div>
+          </div>
+
+          <div class="admin-kpi-card admin-trace-kpi-card">
+            <div class="admin-kpi-top">
+              <span class="admin-kpi-label">Độ trễ trung bình</span>
+              <svg class="admin-kpi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <polyline points="12 6 12 12 16 14" />
+              </svg>
+            </div>
+            <div id="trace-kpi-latency" class="admin-kpi-value mono-num" data-value="0">0 ms</div>
+            <div class="admin-kpi-hint">Thời gian toàn bộ lượt hỏi-đáp</div>
+          </div>
+
+          <div class="admin-kpi-card admin-trace-kpi-card">
+            <div class="admin-kpi-top">
+              <span class="admin-kpi-label">Ước tính chi phí</span>
+              <svg class="admin-kpi-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="12" y1="1" x2="12" y2="23" />
+                <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+              </svg>
+            </div>
+            <div id="trace-kpi-cost" class="admin-kpi-value mono-num" data-value="0">0,00000 USD</div>
+            <div class="admin-kpi-hint">Tham chiếu theo gemini-2.5-flash</div>
+          </div>
+        </div>
+
+        <div class="admin-panel">
+          <div class="admin-panel-head">
+            <div>
+              <h2 class="admin-panel-title">Nhật ký OpenTelemetry Pipeline Waterfall</h2>
+              <p class="admin-panel-desc">Bấm vào từng lượt hỏi-đáp để xem cây span và thời gian thực thi từng chặng (router → guardrail → vector → rerank → tool_call → llm).</p>
+            </div>
+            <span id="admin-trace-exporter-badge" class="badge badge-blue">Local JSONL</span>
+          </div>
+
+          <div class="admin-docs-toolbar">
+            <input
+              id="admin-trace-search"
+              name="trace_search"
+              class="form-input admin-search-input"
+              type="search"
+              autocomplete="off"
+              placeholder="Lọc theo request_id, session_id, MSSV, route hoặc model..."
+              aria-label="Lọc nhanh OpenTelemetry traces"
+            />
+            <select id="admin-trace-limit" name="trace_limit" class="form-select admin-filter-select" autocomplete="off" aria-label="Số lượng trace hiển thị">
+              <option value="20">20 lượt gần nhất</option>
+              <option value="50" selected>50 lượt gần nhất</option>
+              <option value="100">100 lượt gần nhất</option>
+            </select>
+            <button id="btn-refresh-traces" class="btn btn-secondary btn-sm" type="button">
+              Làm mới
+            </button>
+          </div>
+
+          <div id="admin-traces-list" class="trace-list">
+            <div class="admin-table-empty">Bấm vào tab Traces hoặc nhấn Làm mới để tải dữ liệu quan sát cục bộ.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 4: Phê duyệt yêu cầu học vụ HITL -->
+      <section id="panel-admin-approvals" class="admin-traces-stack" role="tabpanel" aria-label="Phê duyệt yêu cầu học vụ HITL" hidden>
+        <div class="admin-kpi-grid" aria-label="Tổng hợp phê duyệt HITL">
+          <div class="admin-kpi-card admin-trace-kpi-card">
+            <div class="admin-kpi-top">
+              <span class="admin-kpi-label">Tổng yêu cầu HITL</span>
+            </div>
+            <div id="hitl-kpi-total" class="admin-kpi-value mono-num" data-value="0">0</div>
+            <div class="admin-kpi-hint">Lưu trong collection system_configs</div>
+          </div>
+
+          <div class="admin-kpi-card admin-trace-kpi-card">
+            <div class="admin-kpi-top">
+              <span class="admin-kpi-label">Đang chờ duyệt</span>
+            </div>
+            <div id="hitl-kpi-pending" class="admin-kpi-value mono-num" data-value="0">0</div>
+            <div class="admin-kpi-hint">Cần Giáo vụ xác nhận thủ công</div>
+          </div>
+
+          <div class="admin-kpi-card admin-trace-kpi-card">
+            <div class="admin-kpi-top">
+              <span class="admin-kpi-label">Đã phê duyệt</span>
+            </div>
+            <div id="hitl-kpi-approved" class="admin-kpi-value mono-num" data-value="0">0</div>
+            <div class="admin-kpi-hint">Trạng thái khóa sau khi duyệt</div>
+          </div>
+
+          <div class="admin-kpi-card admin-trace-kpi-card">
+            <div class="admin-kpi-top">
+              <span class="admin-kpi-label">Đã từ chối</span>
+            </div>
+            <div id="hitl-kpi-rejected" class="admin-kpi-value mono-num" data-value="0">0</div>
+            <div class="admin-kpi-hint">Kèm ghi chú phản hồi sinh viên</div>
+          </div>
+        </div>
+
+        <div class="admin-panel">
+          <div class="admin-panel-head">
+            <div>
+              <h2 class="admin-panel-title">Hàng đợi Phê duyệt Human-in-the-Loop (HITL)</h2>
+              <p class="admin-panel-desc">Các yêu cầu học vụ không thể hoàn tác do sinh viên gửi qua trợ lý AI sẽ dừng ở trạng thái chờ để Phòng Giáo vụ duyệt hoặc từ chối.</p>
+            </div>
+            <span id="admin-approvals-badge" class="badge badge-amber mono-num">0 chờ duyệt</span>
+          </div>
+
+          <div class="admin-docs-toolbar">
+            <input
+              id="admin-approval-search"
+              name="approval_search"
+              class="form-input admin-search-input"
+              type="search"
+              autocomplete="off"
+              placeholder="Tìm theo mã yêu cầu HITL, MSSV, loại thủ tục hoặc nội dung..."
+              aria-label="Tìm kiếm yêu cầu phê duyệt HITL"
+            />
+            <select id="admin-approval-filter-status" name="approval_status" class="form-select admin-filter-select" autocomplete="off" aria-label="Lọc theo trạng thái phê duyệt">
+              <option value="all">Tất cả trạng thái</option>
+              <option value="pending_approval">Đang chờ duyệt</option>
+              <option value="approved">Đã duyệt</option>
+              <option value="rejected">Đã từ chối</option>
+            </select>
+            <button id="btn-refresh-approvals" class="btn btn-secondary btn-sm" type="button">
+              Làm mới
+            </button>
+          </div>
+
+          <div id="admin-approvals-list" class="hitl-list">
+            <div class="admin-table-empty">Đang tải danh sách yêu cầu phê duyệt HITL...</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Inspection Sinh viên & Phiên tư vấn -->
+  <div id="modal-admin-inspect" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-inspect-title" hidden>
+    <div class="modal-dialog modal-dialog-lg">
+      <div class="modal-header">
+        <h2 id="admin-inspect-title" class="modal-title">Chi tiết Sinh viên &amp; Phiên tư vấn</h2>
+        <button class="icon-btn" type="button" data-close-modal="modal-admin-inspect" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="admin-inspect-toolbar">
+          <div id="admin-inspect-tabs" class="admin-inspect-tabs nav-tabs" role="tablist">
+            <div id="admin-inspect-pill" class="nav-pill" aria-hidden="true"></div>
+            <button type="button" role="tab" class="admin-inspect-tab-btn nav-tab-btn is-active" data-inspect="students" aria-selected="true">
+              Sinh viên
+            </button>
+            <button type="button" role="tab" class="admin-inspect-tab-btn nav-tab-btn" data-inspect="sessions" aria-selected="false">
+              Phiên tư vấn
+            </button>
+          </div>
+          <input
+            id="admin-inspect-search"
+            name="inspect_search"
+            class="form-input admin-inspect-search"
+            type="search"
+            autocomplete="off"
+            placeholder="Lọc theo MSSV, họ tên, khoa, tiêu đề..."
+            aria-label="Lọc nhanh dữ liệu"
+          />
+        </div>
+        <div id="admin-inspect-content"></div>
+      </div>
+      <div class="modal-footer">
+        <span id="admin-inspect-count" class="badge badge-neutral mono-num" style="margin-right:auto;">0 bản ghi</span>
+        <button class="btn btn-secondary" type="button" data-close-modal="modal-admin-inspect">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Xem chi tiết tài liệu quy chế -->
+  <div id="modal-admin-doc-detail" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-detail-title" hidden>
+    <div class="modal-dialog modal-dialog-lg">
+      <div class="modal-header">
+        <h2 id="admin-detail-title" class="modal-title">Chi tiết văn bản quy chế</h2>
+        <button class="icon-btn" type="button" data-close-modal="modal-admin-doc-detail" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="doc-detail-meta">
+          <span id="admin-detail-category" class="badge badge-blue">rules</span>
+          <span id="admin-detail-filename" class="badge badge-neutral"></span>
+          <span id="admin-detail-chunks" class="badge badge-neutral mono-num"></span>
+        </div>
+        <div id="admin-detail-content" class="doc-reader-content">Đang tải nội dung...</div>
+      </div>
+      <div class="modal-footer">
+        <a id="admin-detail-file-link" class="btn btn-secondary" href="#" target="_blank" rel="noopener noreferrer" hidden>
+          Mở tệp gốc (tab mới)
+        </a>
+        <button class="btn btn-primary" type="button" data-close-modal="modal-admin-doc-detail">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Đổi tên tài liệu -->
+  <div id="modal-admin-rename" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-rename-title" hidden>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="admin-rename-title" class="modal-title">Đổi tên tiêu đề văn bản</h2>
+        <button class="icon-btn" type="button" data-close-modal="modal-admin-rename" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <form id="form-admin-rename" autocomplete="off">
+        <div class="modal-body">
+          <div class="form-group">
+            <label class="form-label" for="admin-rename-input">Tiêu đề mới<span class="req">*</span></label>
+            <input id="admin-rename-input" name="new_title" class="form-input" type="text" maxlength="200" autocomplete="off" required />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn btn-secondary" type="button" data-close-modal="modal-admin-rename">Hủy</button>
+          <button id="btn-admin-rename-submit" class="btn btn-primary" type="submit">Lưu tiêu đề</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Xác nhận thao tác -->
+  <div id="modal-admin-confirm" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-confirm-title" hidden>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="admin-confirm-title" class="modal-title">Xác nhận</h2>
+        <button class="icon-btn" type="button" data-close-modal="modal-admin-confirm" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="admin-confirm-message" style="margin:0; color:var(--text-secondary);"></p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" data-close-modal="modal-admin-confirm">Hủy</button>
+        <button id="btn-admin-confirm-ok" class="btn btn-danger" type="button">Xác nhận</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

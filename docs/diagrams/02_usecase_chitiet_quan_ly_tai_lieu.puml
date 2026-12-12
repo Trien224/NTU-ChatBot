@@ -1,0 +1,63 @@
+@startuml
+left to right direction
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam roundcorner 8
+skinparam packageStyle rectangle
+
+actor "Sinh viên" as SV
+actor "Quản trị viên\n(Phòng Giáo vụ)" as GV
+actor "Google Gemini API" as Gemini <<system>>
+actor "Qdrant Vector DB" as Qdrant <<system>>
+
+rectangle "Phân hệ Quản lý Tài liệu, Kho Quy chế & Cấu hình GPA" {
+  usecase "UC_D01: Tải lên tài liệu đa phương thức\n(PDF, DOCX, XLSX, Ảnh, Audio <= 50MB)" as UC_D01
+  usecase "UC_D02: Quét chụp tài liệu bằng Camera\n& Tiền xử lý ảnh Pillow" as UC_D02
+  usecase "UC_D03: Trích xuất văn bản đa tầng\n(PyPDF, python-docx, RapidOCR, Vision)" as UC_D03
+  usecase "UC_D04: Tách đoạn cấu trúc pháp lý\n(Chương / Điều / Khoản / Mục lục)" as UC_D04
+  usecase "UC_D05: Tạo Vector Embedding 768D\n& Lưu kép MongoDB / Qdrant" as UC_D05
+  usecase "UC_D06: Vô hiệu hóa Prompt Cache\nkhi cập nhật quy chế chính thức" as UC_D06
+  usecase "UC_D07: Xem danh sách & Đọc chi tiết\ntài liệu (tự sửa Auto-Repair)" as UC_D07
+  usecase "UC_D08: Xem / Tải tệp gốc an toàn\n(Fail-Closed FileResponse)" as UC_D08
+  usecase "UC_D09: Đổi tên tiêu đề tài liệu\n& Đồng bộ metadata Qdrant" as UC_D09
+  usecase "UC_D10: Xóa tài liệu (bảo vệ\n3 văn bản hạt giống NTU)" as UC_D10
+  usecase "UC_D11: Khôi phục 3 văn bản\nquy chế gốc NTU" as UC_D11
+  usecase "UC_D12: Cập nhật / Khôi phục cấu hình\nGPA & Quy chế học bổng" as UC_D12
+}
+
+SV --> UC_D01
+SV --> UC_D02
+SV --> UC_D07
+SV --> UC_D08
+SV --> UC_D09
+SV --> UC_D10
+
+GV --> UC_D01
+GV --> UC_D02
+GV --> UC_D07
+GV --> UC_D08
+GV --> UC_D09
+GV --> UC_D10
+GV --> UC_D11
+GV --> UC_D12
+
+UC_D01 ..> UC_D03 : <<include>>
+UC_D01 ..> UC_D04 : <<include>>
+UC_D01 ..> UC_D05 : <<include>>
+
+UC_D02 ..> UC_D03 : <<include>>
+UC_D02 ..> UC_D04 : <<include>>
+UC_D02 ..> UC_D05 : <<include>>
+
+UC_D06 ..> UC_D01 : <<extend>>
+UC_D06 ..> UC_D09 : <<extend>>
+UC_D06 ..> UC_D10 : <<extend>>
+UC_D11 ..> UC_D06 : <<include>>
+UC_D11 ..> UC_D05 : <<include>>
+
+UC_D03 --> Gemini
+UC_D05 --> Gemini
+UC_D05 --> Qdrant
+UC_D09 --> Qdrant
+UC_D10 --> Qdrant
+@enduml

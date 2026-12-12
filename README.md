@@ -1,17 +1,19 @@
-<<<<<<< HEAD
-# NTU EduBot - Hệ thống AI Tra cứu Quy chế Học vụ Đại học Nguyễn Trãi (RAG)
+# NTU EduBot - Hệ thống AI Agent Tra cứu Quy chế Học vụ Đại học Nguyễn Trãi
 
 <div align="center">
-  <img src="frontend/assets/ntu-logo.svg" alt="NTU EduBot Logo" width="120" />
-  <h3>TRỢ LÝ ẢO THÔNG MINH TRA CỨU QUY CHẾ ĐÀO TẠO & HỌC VỤ</h3>
-  <p>Ứng dụng công nghệ <strong>Retrieval-Augmented Generation (RAG)</strong>, MongoDB Vector Search, Cohere Rerank và Google Gemini Flash</p>
+  <h3>TRỢ LÝ ẢO AI AGENT TRA CỨU QUY CHẾ ĐÀO TẠO &amp; HỌC VỤ ĐẠI HỌC NGUYỄN TRÃI</h3>
+  <p>Kiến trúc <strong>Full-Stack FastAPI + Multi-Agent RAG</strong>: Multi-Model Orchestrator, Sub-Agents Least-Privilege, Guardrails 3 tầng (Regex + ML thuần Python + optional LLM Judge), Dual-Write Vector Store (MongoDB &amp; Qdrant fail-open), OpenTelemetry (JSONL cục bộ / Langfuse Cloud) và FastMCP Server</p>
   <p>
-    <a href="#-kiến-trúc-hệ-thống-system-architecture">Kiến trúc</a> •
-    <a href="#-công-nghệ-sử-dụng-tech-stack">Tech Stack</a> •
-    <a href="#-cấu-trúc-thư-mục-directory-structure">Cấu trúc thư mục</a> •
-    <a href="#-hướng-dẫn-khởi-chạy-nhanh-quick-start">Khởi chạy nhanh</a> •
-    <a href="#-danh-mục-api-endpoints">API Endpoints</a> •
-    <a href="backend/docs/API_REFERENCE.md">Tài liệu API Chi tiết</a>
+    <a href="#-1-giới-thiệu-tổng-quan--mục-tiêu-đề-tài">Giới thiệu</a> •
+    <a href="#-2-kiến-trúc-hệ-thống-system-architecture">Kiến trúc Agent</a> •
+    <a href="#-3-cơ-chế-bảo-mật-guardrails--observability">Bảo mật &amp; Observability</a> •
+    <a href="#-4-cơ-sở-dữ-liệu-mongodb--vector-store">Cơ sở Dữ liệu</a> •
+    <a href="#-5-công-nghệ-sử-dụng-tech-stack">Tech Stack</a> •
+    <a href="#-6-cấu-trúc-thư-mục-dự-án">Cấu trúc thư mục</a> •
+    <a href="#-7-hướng-dẫn-khởi-chạy-nhanh-quick-start">Khởi chạy nhanh</a> •
+    <a href="#-8-kiểm-thử-tự-động--agent-eval-pytest">Kiểm thử Eval</a> •
+    <a href="#-9-danh-mục-api-endpoints">API Endpoints</a> •
+    <a href="#-10-kết-nối-mcp-server-ntu-edubot-mcp">MCP Server</a>
   </p>
 </div>
 
@@ -20,290 +22,515 @@
 ## 📖 1. Giới thiệu Tổng quan & Mục tiêu Đề tài
 
 ### 1.1. Bối cảnh
-Quy chế đào tạo đại học theo học chế tín chỉ của **Trường Đại học Nguyễn Trãi (NTU)** bao gồm nhiều văn bản quy phạm chi tiết về: điều kiện đăng ký tín chỉ, thang điểm đánh giá, học lại/cải thiện, cảnh báo học vụ, xét cấp học bổng khuyến khích học tập và điều kiện nhận đồ án tốt nghiệp. Khi gặp vướng mắc, sinh viên thường mất nhiều thời gian tra cứu thủ công qua các file PDF dài hàng chục trang hoặc phải xếp hàng hỏi tại Phòng Quản lý Đào tạo.
 
-### 1.2. Mục tiêu Giải pháp
-**NTU EduBot** ra đời nhằm giải quyết triệt để vấn đề trên với các mục tiêu cốt lõi:
-- **Chính xác tuyệt đối (Zero Hallucination)**: Ứng dụng kiến trúc RAG, chỉ trả lời dựa trên nội dung trích xuất từ văn bản quy chế chính thức, tuyệt đối không bịa đặt thông tin.
-- **Dẫn chứng pháp lý rõ ràng**: Mọi câu trả lời của trợ lý AI đều bắt buộc trích dẫn cụ thể: *"Căn cứ theo Điều... Khoản... Quy chế..."* kèm thẻ nguồn và điểm số liên quan.
-- **Hỗ trợ Đa phương thức (Multimodal)**: Tích hợp công nghệ OCR bóc tách tài liệu PDF/Scan ảnh, chuyển giọng nói thành văn bản (**Speech-to-Text**) và đọc câu trả lời thành tiếng (**Text-to-Speech**).
-- **Trải nghiệm Streaming tức thì**: Phản hồi theo thời gian thực từng token qua giao thức **Server-Sent Events (SSE)**.
-- **Tính sẵn sàng cao (High Availability)**: Trang bị cơ chế **Smart Offline Fallback** giúp hệ thống vẫn tự động trích dẫn quy chế từ MongoDB ngay cả khi API AI bên ngoài gặp sự cố mạng hoặc hết hạn mức.
+Quy chế đào tạo đại học theo học chế tín chỉ của **Trường Đại học Nguyễn Trãi (NTU)** bao gồm nhiều văn bản quy phạm chi tiết về: điều kiện đăng ký tín chỉ, thang điểm đánh giá, học lại/cải thiện, cảnh báo học vụ, xét cấp học bổng khuyến khích học tập, thực tập/đồ án tốt nghiệp (`datn`) và khai thác thư viện số (`dlib`). Khi gặp vướng mắc hoặc cần đối chiếu bảng điểm/tài liệu cá nhân với quy chế hiện hành, sinh viên thường mất nhiều thời gian tra cứu thủ công hoặc phải chờ hỏi trực tiếp tại Phòng Quản lý Đào tạo.
+
+### 1.2. Kiến trúc & Mục tiêu Giải pháp
+
+**NTU EduBot** kết hợp **FastAPI Backend**, **2 cổng giao diện Vanilla HTML/CSS/JS** phục vụ trực tiếp trên cùng máy chủ, và **FastMCP Server** theo kiến trúc **Multi-Agent + RAG**:
+
+- **Chính xác, có căn cứ & Cross-Check 3 trụ cột (Zero Hallucination)**: Chỉ trả lời dựa trên văn bản quy chế chính thức và tài liệu cá nhân hợp lệ, trích dẫn rõ điều khoản kèm độ liên quan; tự động đối chiếu 3 trụ cột (`student_audit_agent`: tài liệu sinh viên OCR/Word ↔ kho quy chế `rules`/`datn`/`dlib` ↔ cấu hình GPA) kèm Structured Output (`can_nguoi_xu_ly`, `ly_do_chuyen_giao_vu`, `do_tin_cay`).
+- **2 cổng giao diện Vanilla HTML/CSS/JS tích hợp**:
+  - **Cổng Sinh viên (`/`)**: Hỏi đáp SSE streaming, chuyển đổi phạm vi tra cứu (`rules`, `datn`, `dlib`), upload/quét camera tài liệu cá nhân, quản lý phiên chat & Thùng rác 30 ngày, xuất Word/JSON, nhập liệu giọng nói.
+  - **Cổng Giáo vụ & Quản trị (`/admin`)**: Quản lý Kho Quy chế (`document_chunks`), tùy biến Cấu hình GPA & Học bổng, giám sát **Traces OpenTelemetry** cục bộ và phê duyệt các yêu cầu **HITL** (Human-in-the-Loop).
+- **Multi-Model Orchestrator & 5 Công cụ Agent (`orchestrator.py`, `sub_agents.py`, `tools/`)**:
+  - Phân tách 3 tác tử theo nguyên tắc **Least-Privilege** (`chitchat_agent`, `regulation_agent`, `student_audit_agent`) và điều phối model nhanh/mạnh (`LLM_FAST_MODEL`: `gemini-2.5-flash-lite`, `LLM_STRONG_MODEL`: `gemini-2.5-flash`).
+  - Chủ động gọi 5 công cụ chuẩn hóa qua Gemini Function Calling (`tra_quy_che`, `doc_file_sinh_vien`, `xuat_file_word`, `tra_cuu_cau_hinh_gpa`, `gui_yeu_cau_giao_vu`).
+- **Định tuyến nhanh & Tối ưu chi phí**:
+  - **Deterministic Router (`router.py`)**: Phân loại ý định và độ phức tạp câu hỏi dưới `1ms`, tự động chuyển nhánh chào hỏi/ngoài phạm vi sang fast-path không tốn embedding.
+  - **Gemini Context Prompt Caching (`prompt_cache.py`)**: Lưu cache tiền tố dài bằng SHA-256 `prefix_hash` (TTL mặc định `1800s`).
+- **Bảo mật đa tầng (Defense-in-Depth Guardrails & Anti-IDOR)**:
+  - Chặn Prompt Injection qua 3 tầng: Regex (`guardrails.py`) → mô hình ML thuần Python (`injection_classifier.py`) → LLM Judge tùy chọn (fail-open).
+  - Cô lập tài liệu sinh viên bằng XML `<student_upload>` tách khỏi `<official_regulation>`, xác thực Sinh viên & Giáo vụ bằng Signed HMAC Token (`HttpOnly` cookie + Bearer, PIN băm PBKDF2-SHA256) và kiểm tra chống IDOR xuyên suốt API, Tool, Repository.
+- **Dual-Write Vector Store linh hoạt (Zero-Docker Fail-Open)**: Mặc định dùng **MongoDB** làm nguồn chân lý (`VECTOR_BACKEND="mongodb"`) để chạy ngay không cần Docker; hỗ trợ tùy chọn đồng bộ **Qdrant** (`VECTOR_BACKEND="qdrant"`) kèm tự động fail-open về MongoDB khi Qdrant gián đoạn.
+- **Giám sát chuẩn Production & Giao thức mở**: Ghi log JSON một dòng (`backend/logs/ntu_edubot.log`), lưu OpenTelemetry traces cục bộ (`backend/logs/otel_traces.jsonl`, tùy chọn đẩy lên Langfuse Cloud / OTLP), và mở kết nối **FastMCP Server** (`backend/app/mcp_server.py`).
 
 ---
 
 ## 🏛️ 2. Kiến trúc Hệ thống (System Architecture)
 
-Sơ đồ quy trình xử lý dữ liệu và luồng hỏi đáp RAG:
+Luồng xử lý từ 2 cổng giao diện và MCP/API Client qua FastAPI Middleware, Orchestrator 4 trạng thái, Guardrails 3 tầng, Sub-Agents và tầng lưu trữ Dual-Write:
 
 ```mermaid
 flowchart TD
-    subgraph ClientLayer["1. Tầng Giao diện Người dùng (Frontend)"]
-        WebUI["Web App Single-Page (HTML5 / Modern CSS3 / ES6+)"]
-        VoiceModule["Voice Controller (MediaRecorder STT & Web Speech TTS)"]
+    subgraph ClientLayer["1. Cổng Giao diện & Client Tích hợp"]
+        StudentPortal["Cổng Sinh viên (GET / - Vanilla HTML/CSS/JS)"]
+        AdminPortal["Cổng Giáo vụ (/admin - Docs, GPA, Traces, HITL Approvals)"]
+        MCPClient["MCP / OpenAPI Clients (ntu-edubot-mcp, /docs)"]
     end
 
-    subgraph GatewayLayer["2. Tầng API & Điều hướng (FastAPI Gateway)"]
-        APIRouter["API Router (/api/v1)"]
-        ChatEndpoints["/chat/stream & /chat/message"]
-        DocEndpoints["/documents/upload & /documents/list"]
-        VoiceEndpoints["/voice/transcribe & /voice/config"]
+    subgraph GatewayLayer["2. Tầng API, Middleware & Xác thực (FastAPI)"]
+        LogMiddleware["Pure-ASGI RequestContextLoggingMiddleware (X-Request-ID & JSON Log)"]
+        APIRouter["Central API Router (/api/v1/auth, /admin, /chat, /documents, /voice)"]
+        AuthGuard["Signed HMAC Auth & Anti-IDOR Guard (Admin & Student PBKDF2)"]
     end
 
-    subgraph AIServices["3. Tầng Dịch vụ AI & RAG Engine"]
-        KeyManager["Gemini Key Manager (Round-Robin Rotator)"]
-        TextSplitter["RegExTextSplitter (Chương, Điều, Khoản Enrichment)"]
-        OCRService["OCR Engine (PyPDF + Gemini Vision OCR Fallback)"]
-        EmbeddingService["Embedding Service (Google text-embedding-004)"]
-        RAGPipeline["RAG Pipeline Controller"]
-        Reranker["Cohere Rerank Engine (rerank-v3.5)"]
-        LLM["Generative LLM (Google Gemini 3.8/2.5 Flash)"]
+    subgraph AgentLayer["3. Multi-Agent Orchestrator & Bảo mật 3 tầng"]
+        InputGuard["Node 1: Guardrails (Regex + ML Classifier + optional LLM Judge)"]
+        RouterModel["Node 2: Deterministic Router (<1ms) & Model Selector (Fast / Strong)"]
+        SubAgents["Node 3: Sub-Agents Least-Privilege (chitchat / regulation / student_audit)"]
+        RAGPipeline["RAG Pipeline + Cross-Check 3 Pillars + Hybrid Reranker + XML Isolation"]
+        PromptCache["PromptCacheManager (SHA-256 Prefix Hash, TTL 1800s)"]
+        GeminiTools["Gemini Function Calling + 5 Agent Tools (bao gồm gui_yeu_cau_giao_vu HITL)"]
+        OutputGuard["Node 4: Structured Output Validator & Output PII/Secret Sanitizer"]
     end
 
-    subgraph DataStorage["4. Tầng Lưu trữ Cơ sở Dữ liệu"]
-        MongoLocal[("MongoDB (Local / Atlas Cloud)")]
-        VecCollection["Collection: document_chunks ($vectorSearch & Cosine)"]
-        ChatCollection["Collection: chat_histories"]
+    subgraph DataLayer["4. Dữ liệu Dual-Write & Giám sát Observability"]
+        MongoDB[("MongoDB Source of Truth (6 Collections)")]
+        Qdrant[("Qdrant Vector DB (Tùy chọn Dual-Write, Fail-Open)")]
+        Observability["Logs JSON (ntu_edubot.log) & OpenTelemetry (otel_traces.jsonl / Langfuse)"]
     end
 
-    WebUI --> APIRouter
-    VoiceModule --> VoiceEndpoints
-    APIRouter --> ChatEndpoints & DocEndpoints & VoiceEndpoints
-
-    DocEndpoints --> OCRService
-    OCRService --> TextSplitter
-    TextSplitter --> EmbeddingService
-    EmbeddingService --> VecCollection
-
-    ChatEndpoints --> RAGPipeline
-    RAGPipeline --> EmbeddingService
-    EmbeddingService -.->|"Vector câu hỏi"| VecCollection
-    VecCollection -.->|"Top K candidates"| RAGPipeline
-    RAGPipeline --> Reranker
-    Reranker -.->|"Top N reranked chunks"| LLM
-    KeyManager -.->|"Xoay vòng API Keys"| LLM
-    LLM -->|"SSE Streaming tokens"| ChatEndpoints
-    ChatEndpoints -->|"Lưu lịch sử"| ChatCollection
-    MongoLocal --- VecCollection & ChatCollection
+    StudentPortal & AdminPortal & MCPClient --> LogMiddleware
+    LogMiddleware --> APIRouter
+    APIRouter --> AuthGuard
+    AuthGuard --> InputGuard
+    InputGuard --> RouterModel
+    RouterModel -->|"chitchat_agent"| OutputGuard
+    RouterModel -->|"regulation_agent / student_audit_agent"| SubAgents
+    SubAgents --> RAGPipeline
+    RAGPipeline <--> MongoDB
+    RAGPipeline <-.->|"Fail-Open"| Qdrant
+    RAGPipeline --> PromptCache
+    PromptCache --> GeminiTools
+    GeminiTools <-->|"ToolContext Anti-IDOR"| MongoDB
+    GeminiTools --> OutputGuard
+    OutputGuard -->|"SSE Stream / Structured JSON"| ClientLayer
+    LogMiddleware & InputGuard & RouterModel & GeminiTools -.->|"Trace Spans & Metrics"| Observability
 ```
 
 ---
 
-## 🛠️ 3. Công nghệ Sử dụng (Tech Stack)
+## 🛡️ 3. Cơ chế Bảo mật, Guardrails & Observability
 
-| Hạng mục | Công nghệ | Phiên bản / Mô tả |
-|:---|:---|:---|
-| **Backend Framework** | [FastAPI](https://fastapi.tiangolo.com/) | `>= 0.115.0` (High performance, async/await) |
-| **ASGI Web Server** | [Uvicorn](https://www.uvicorn.org/) | `>= 0.30.0` (Chuẩn ASGI production) |
-| **Database Driver** | [Motor](https://motor.readthedocs.io/) & [PyMongo](https://pymongo.readthedocs.io/) | Async MongoDB Driver |
-| **Cơ sở dữ liệu** | **MongoDB Local** / **MongoDB Atlas** | Collections: `document_chunks`, `chat_histories` |
-| **Vector Similarity** | Cosine Similarity (In-memory) / Atlas `$vectorSearch` | Tìm kiếm tương đồng ngữ nghĩa 768 chiều |
-| **Generative LLM** | **Google Gemini Flash** | `gemini-3.8-flash` / `gemini-2.5-flash` qua SDK `google-genai` |
-| **Embedding Model** | **Google Text Embedding** | `text-embedding-004` (768 dimensions) |
-| **Reranking Engine** | **Cohere Rerank** | `rerank-v3.5` qua SDK `cohere` |
-| **OCR & Document Parsing** | `pypdf`, `Pillow`, Gemini Vision OCR | Xử lý tài liệu PDF số và PDF scan dạng ảnh |
-| **Kiểm định dữ liệu** | `Pydantic v2` & `pydantic-settings` | Quản lý cấu hình `.env` và schemas |
-| **Frontend** | Vanilla HTML5, CSS3 Glassmorphism, Modern ES6+ JS | Không phụ thuộc framework ngoài, giao diện mượt mà |
-| **Âm thanh** | Web Speech API & MediaRecorder | Thu âm Microphone và phát âm giọng đọc tiếng Việt |
+### 3.1. Orchestrator 4 Trạng thái, Sub-Agents & 5 Công cụ Agent
+
+`AgentOrchestrator` (`backend/app/services/agent/orchestrator.py`) điều phối từng lượt hỏi đáp theo 4 nút tường minh: `input_guardrail -> route_and_select_model -> dispatch_sub_agent -> output_sanitize`.
+
+- **3 Sub-Agents phân quyền tối thiểu (`sub_agents.py`)**:
+  - `chitchat_agent`: Xử lý chào hỏi, cảm ơn, hướng dẫn UI và từ chối ngoài phạm vi (`0` tools, `LLM_FAST_MODEL`).
+  - `regulation_agent`: Tra cứu quy chế (`rules`, `datn`, `dlib`, `general`), cấu hình GPA, chuyển yêu cầu giáo vụ và xuất Word (`4` tools, không được gọi `doc_file_sinh_vien`).
+  - `student_audit_agent`: Chuyên trách đối chiếu 3 trụ cột trên tài liệu cá nhân của sinh viên (`5` tools, luôn chạy `LLM_STRONG_MODEL`).
+- **Bộ 5 Công cụ Agent (`backend/app/services/agent/tools/`)** chạy qua `dispatch_tool()` với validate Pydantic và nhận `ToolContext(student_id, session_id, is_admin, request_id)` do server tiêm vào (LLM không bao giờ tự truyền `student_id` hay `is_admin`):
+  - `tra_quy_che`: Tìm kiếm ngữ nghĩa kết hợp Local Hybrid Reranker trong kho văn bản quy chế chính thức (`scope="official"`).
+  - `doc_file_sinh_vien`: Đọc tài liệu cá nhân sinh viên tải lên, ép buộc kiểm tra quyền sở hữu `ctx.student_id` (chặn truy cập chéo IDOR và ghi log `stage="authz"`).
+  - `xuat_file_word`: Tạo biên bản tư vấn học vụ định dạng `.docx` lưu vào thư mục dữ liệu chuẩn hóa.
+  - `tra_cuu_cau_hinh_gpa`: Tra cứu trọng số điểm, thang quy đổi chữ/hệ 4 và ngưỡng xét học bổng hiện hành của NTU.
+  - `gui_yeu_cau_giao_vu`: Khởi tạo yêu cầu hành chính **Human-in-the-Loop (HITL)** lưu vào `system_configs` ở trạng thái `pending_approval` để cán bộ Giáo vụ phê duyệt/từ chối trên `/admin`.
+
+### 3.2. Phòng thủ Prompt Injection 3 Tầng, XML Isolation & Anti-IDOR (`guardrails.py`, `injection_classifier.py`)
+
+- **Chống Direct Prompt Injection (3 tầng)**:
+  1. **Tier-1 (Deterministic Regex)**: `check_input()` kiểm tra độ dài tối đa 4.000 ký tự và các mẫu lệnh vượt quyền / đánh cắp chỉ thị hệ thống.
+  2. **Tier-2 (Pure-Python ML Classifier)**: `injection_classifier.py` sử dụng đặc trưng từ vựng & trọng số huấn luyện từ `guardrail_corpus.json` (`GUARDRAIL_ML_BLOCK_THRESHOLD=0.72`, `GUARDRAIL_ML_SUSPICIOUS_THRESHOLD=0.45`).
+  3. **Tier-3 (Optional LLM Judge)**: Khi bật `GUARDRAIL_LLM_JUDGE_ENABLED=true`, vùng xám (`0.45..0.72`) được thẩm định lại bằng Gemini theo cơ chế fail-open.
+- **Chống Indirect Prompt Injection**: Dữ liệu từ OCR/file sinh viên tải lên được bọc trong `<student_upload>` (tự động escape thẻ đóng giả mạo) tách biệt hoàn toàn với `<official_regulation>` của Nhà trường.
+- **Lọc đầu ra & Structured Output**: `sanitize_output()` chặn rò rỉ `SYSTEM_PROMPT`, che thông tin nhạy cảm (`AIza...`, `sk-...`, JWT, Bearer token, CCCD 12 số, SĐT cá nhân) nhưng giữ nguyên đường dây nóng chính thức của NTU (`0981924302`, `02433120468`). Khi phát hiện độ tin cậy thấp hoặc yêu cầu nhạy cảm, mô hình gắn cờ `can_nguoi_xu_ly` và `ly_do_chuyen_giao_vu`.
+- **Xác thực & Chống Bypass Anti-IDOR**:
+  - Sinh viên đăng nhập qua `POST /api/v1/auth/student/login` bằng MSSV + PIN (hash PBKDF2-SHA256) nhận Signed HMAC Token (`HttpOnly` cookie `ntu_student_token`), luôn bị ép `role="student"`.
+  - Khách ẩn danh hoặc sinh viên khác không thể đọc/chèn tin nhắn hay import đè vào phiên của sinh viên khác (`403 Forbidden` kèm phòng thủ chiều sâu tại `chat_repo.save_message()` và remap `session_id` khi `import-json`).
+
+### 3.3. Structured JSON Logging & OpenTelemetry Observability (`logging.py`, `telemetry.py`)
+
+- **Structured JSON Logs (`app/core/logging.py`)**: Gắn `X-Request-ID` xuyên suốt `ContextVar` và Pure-ASGI middleware không làm nghẽn SSE; ghi log UTF-8 một dòng ra `backend/logs/ntu_edubot.log` (`RotatingFileHandler`: 5MB × 5 bản lưu) với che secret tự động và `log_latency()` cho từng pha (`ocr`, `vector`, `rerank`, `llm`, `tool_call`, `guardrail`, `router`, `cache`).
+- **OpenTelemetry Tracing (`app/core/telemetry.py`)**:
+  - `LocalJsonlSpanProcessor` mặc định ghi span xoay vòng ra `backend/logs/otel_traces.jsonl` (tối đa 5MB × 3 bản), gom nhóm theo `trace_id` kèm thống kê token, chi phí ước tính và độ trễ, hiển thị trực tiếp qua `GET /api/v1/admin/traces` và tab **Traces** trong `/admin`.
+  - Tùy chọn đẩy song song qua OTLP/HTTP sang **Langfuse Cloud** hoặc Collector ngoài khi cấu hình cặp khóa `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` (hoặc `OTEL_EXPORTER_OTLP_ENDPOINT`) theo cơ chế fail-open.
 
 ---
 
-## 📁 4. Cấu trúc Thư mục Dự án (Directory Structure)
+## 🗄️ 4. Cơ sở Dữ liệu MongoDB & Vector Store
+
+Hệ thống chuẩn hóa dữ liệu trên **6 Collections** trong MongoDB (nguồn chân lý — Source of Truth), được khởi tạo đồng bộ qua `scripts/db/setup_local_mongo.py`:
+
+| STT | Collection        | Indexes Chính                                                                                                 | Vai trò & Mục đích Nghiệp vụ                                                                                                                      |
+| :-: | :---------------- | :------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+|  1  | `document_chunks` | `chunk_id` (Unique), `metadata.doc_id`, `metadata.scope`, `metadata.category`                                 | Lưu vector chunks quy chế chính thức (`scope="official"`, `category`: `rules`, `datn`, `dlib`, `general`) và 3 văn bản gốc được bảo vệ.          |
+|  2  | `student_chunks`  | `chunk_id` (Unique), `metadata.doc_id`, `metadata.student_id`, `metadata.created_at`, `metadata.chunk_index`  | Cách ly hoàn toàn vector chunks tài liệu cá nhân của từng sinh viên (PDF, Word, ảnh OCR/Camera) theo `student_id`.                              |
+|  3  | `chat_histories`  | `session_id`, `(session_id, timestamp)`                                                                       | Lưu từng tin nhắn hỏi đáp, căn cứ trích dẫn nguồn, Structured Output (`needs_human_review`, `escalation_reason`, `do_tin_cay`) và phản hồi.     |
+|  4  | `chat_sessions`   | `session_id` (Unique), `is_deleted`, `student_id`, `(is_pinned, updated_at)`                                  | Quản lý metadata phiên chat: Đổi tên, Ghim lên đầu, Xóa mềm vào Thùng rác (30 ngày), Khôi phục và Xóa vĩnh viễn.                                 |
+|  5  | `students`        | `student_id` (MSSV Unique), `role`, `last_active`                                                             | Lưu hồ sơ sinh viên, mã PIN băm PBKDF2-SHA256 (`pin_hash`) và khóa cứng quyền `role="student"`.                                                   |
+|  6  | `system_configs`  | `config_id` (Unique)                                                                                          | Lưu cấu hình công thức GPA/thang điểm/ngưỡng học bổng (`ntu_gpa_config`) và các yêu cầu phê duyệt học vụ HITL (`kind="hitl_approval_request"`).     |
+
+Ngoài MongoDB, lớp `RoutingVectorRepository` (`vector_repo.py`) hỗ trợ ghi kép (**Dual-Write**) sang **Qdrant** (`qdrant_repo.py`) khi bật `VECTOR_BACKEND="qdrant"` để tăng tốc tìm kiếm vector, đồng thời tự động **fail-open** về MongoDB khi Qdrant không khả dụng.
+
+---
+
+## 🛠️ 5. Công nghệ Sử dụng (Tech Stack)
+
+| Hạng mục                       | Công nghệ                                                                                    | Phiên bản / Mô tả                                                                                                           |
+| :----------------------------- | :------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------- |
+| **Backend Framework**          | [FastAPI](https://fastapi.tiangolo.com/)                                                     | `>= 0.115.0` (Async/await, SSE Streaming, OpenAPI)                                                                          |
+| **ASGI Web Server**            | [Uvicorn](https://www.uvicorn.org/)                                                          | `>= 0.30.0` (Chuẩn ASGI production)                                                                                         |
+| **Giao diện Frontend**         | **Vanilla HTML5 / CSS3 / JS** + GSAP (`motion.js`)                                           | 2 cổng phục vụ trực tiếp qua FastAPI StaticFiles: `/` (Sinh viên) & `/admin` (Giáo vụ & Quản trị)                           |
+| **Database & Source of Truth** | **MongoDB Local / Atlas** (`motor>=3.6.0`, `pymongo>=4.9.0`)                                 | Lưu 6 collections chuẩn hóa và Vector Search mặc định (`VECTOR_BACKEND="mongodb"`)                                          |
+| **Vector DB Tùy chọn**         | [Qdrant](https://qdrant.tech/) (`qdrant-client>=1.12.0`)                                     | Hỗ trợ Dual-Write & tìm kiếm vector hiệu năng cao khi bật `VECTOR_BACKEND="qdrant"` (fail-open về MongoDB)                   |
+| **Generative LLM & Agent**     | **Google Gemini** (`google-genai>=1.0.0`)                                                    | `gemini-2.5-flash` (`LLM_MODEL` / `LLM_STRONG_MODEL`) & `gemini-2.5-flash-lite` (`LLM_FAST_MODEL`), Context Prompt Caching |
+| **Embedding Model**            | **Google Gemini Embedding**                                                                  | `gemini-embedding-001` (`768` dimensions)                                                                                   |
+| **Reranking Engine**           | **Local Hybrid Reranker**                                                                    | Thuần Python nội bộ (Cosine Similarity + Keyword Boost ưu tiên Điều/Khoản/Tiêu đề)                                          |
+| **Guardrails & Bảo mật**       | Regex + ML thuần Python + Signed HMAC / PBKDF2                                               | 3 tầng chống Prompt Injection (`injection_classifier.py`), XML isolation, chống IDOR                                        |
+| **Observability**              | **OpenTelemetry** (`opentelemetry-api`, `opentelemetry-sdk`, `otlp-http`)                    | Ghi JSONL cục bộ (`otel_traces.jsonl`), xem tại `/admin` và tùy chọn đẩy sang Langfuse Cloud                                |
+| **OCR & Tài liệu**             | `pypdf>=5.0.0`, `Pillow>=10.4.0`, `python-docx>=1.1.2`, Gemini Vision OCR                    | Xử lý PDF số, PDF scan ảnh, Camera OCR và xuất file Word                                                                    |
+| **MCP Protocol**               | **FastMCP** (`mcp>=1.2.0`)                                                                   | Máy chủ `ntu-edubot-mcp` giao tiếp `stdio` / `SSE` với các IDE và AI client ngoài                                           |
+| **Kiểm định & Cấu hình**       | `Pydantic v2` (`>=2.9.0`), `pydantic-settings`, `python-dotenv`                              | Validate schema API/Tools và quản lý cấu hình môi trường `.env`                                                             |
+| **Âm thanh**                   | Web Speech API & MediaRecorder                                                               | Thu âm Microphone (STT tiếng Việt) và đọc câu trả lời (TTS)                                                                 |
+| **Kiểm thử (Testing)**         | `pytest` & `pytest-asyncio`                                                                  | 16 bộ kiểm thử chạy cô lập hoàn toàn trên DB test `ntu_edubot_test_db`                                                      |
+
+---
+
+## 📁 6. Cấu trúc Thư mục Dự án
 
 ```text
 NTU-Edubot/
+├── frontend/                           # Giao diện 2 cổng Vanilla HTML/CSS/JS phục vụ qua FastAPI
+│   ├── index.html                      # Cổng Sinh viên (GET /)
+│   ├── admin.html                      # Cổng Giáo vụ & Quản trị (GET /admin)
+│   ├── css/
+│   │   └── style.css                   # Bảng màu, layout & responsive CSS cho cả 2 cổng
+│   └── js/
+│       ├── api.js                      # Client gọi REST/SSE API, auth token & quản lý lỗi
+│       ├── main.js                     # Logic Cổng Sinh viên (chat SSE, tài liệu cá nhân, sessions, voice)
+│       ├── admin.js                    # Logic Cổng Giáo vụ (Kho quy chế, GPA, Traces, Phê duyệt HITL)
+│       └── motion.js                   # Vi chuyển động GSAP tối ưu hiệu năng cho tab, modal, bộ đếm
 ├── backend/
 │   ├── app/
 │   │   ├── api/
 │   │   │   ├── v1/
-│   │   │   │   ├── chat.py             # Endpoint hỏi đáp RAG SSE stream và non-stream
-│   │   │   │   ├── document.py         # Endpoint tải lên, OCR, chia nhỏ và lập chỉ mục
-│   │   │   │   └── voice.py            # Endpoint STT chuyển giọng nói và cấu hình TTS
-│   │   │   └── router.py               # Central Router kết nối API v1
+│   │   │   │   ├── admin.py            # /admin/traces & /admin/approvals (HITL decision)
+│   │   │   │   ├── auth.py             # Đăng nhập/đăng xuất/kiểm tra phiên Admin & Student HMAC
+│   │   │   │   ├── chat.py             # SSE stream, message, sessions, export Word/JSON, GPA config, chống IDOR
+│   │   │   │   ├── document.py         # Upload, scan-camera, student docs, detail/file, rename, delete, restore-seed
+│   │   │   │   └── voice.py            # STT chuyển giọng nói tiếng Việt và cấu hình TTS
+│   │   │   └── router.py               # Central Router gộp 5 domain routers dưới /api/v1
 │   │   ├── core/
-│   │   │   ├── config.py               # Pydantic Settings đọc cấu hình .env tự động
-│   │   │   ├── key_manager.py          # Cơ chế Round-Robin xoay vòng đa API keys
-│   │   │   └── security.py             # Cấu hình CORSMiddleware bảo mật kết nối
+│   │   │   ├── config.py               # Pydantic Settings (.env, AI models, Qdrant, OTEL/Langfuse, Guardrails)
+│   │   │   ├── key_manager.py          # Round-Robin xoay vòng đa Gemini API keys
+│   │   │   ├── logging.py              # Structured JSON Logging, RotatingFileHandler & log_latency()
+│   │   │   ├── security.py             # CORS, HMAC Admin/Student Tokens, PBKDF2 PIN & phân quyền request
+│   │   │   └── telemetry.py            # OpenTelemetry LocalJsonlSpanProcessor & optional Langfuse/OTLP fail-open
 │   │   ├── db/
 │   │   │   ├── mongodb.py              # Quản lý pool kết nối Motor bất đồng bộ
 │   │   │   └── repositories/
-│   │   │       ├── chat_repo.py        # Thao tác lưu & truy xuất lịch sử hội thoại
-│   │   │       └── vector_repo.py      # Lưu trữ chunks, Atlas $vectorSearch & Cosine Fallback
+│   │   │       ├── chat_repo.py        # Thao tác chat_histories, chat_sessions, students, system_configs (GPA & HITL)
+│   │   │       ├── qdrant_repo.py      # QdrantVectorRepository, auto-ensure collection & retry backoff
+│   │   │       └── vector_repo.py      # RoutingVectorRepository (Dual-write MongoDB <-> Qdrant, fail-open)
 │   │   ├── models/
-│   │   │   ├── chat_model.py           # Pydantic schemas cho hội thoại và phiên chat
-│   │   │   └── doc_model.py            # Pydantic schemas cho tài liệu và vector chunks
+│   │   │   ├── chat_model.py           # Schemas: ChatRequest, Auth requests, HitlDecisionRequest, GpaConfigModel...
+│   │   │   └── doc_model.py            # Schemas: DocumentMetadata (scope, category, student_id, chunk_index)
 │   │   ├── services/
-│   │   │   ├── ai/
-│   │   │   │   ├── embedding.py        # Dịch vụ sinh vector với text-embedding-004
-│   │   │   │   ├── llm.py              # Giao tiếp Gemini LLM kèm Smart Offline Fallback
-│   │   │   │   ├── reranker.py         # Tái xếp hạng ngữ nghĩa qua Cohere Rerank v3.5
-│   │   │   │   └── rag_pipeline.py     # Chuỗi quy trình RAG hoàn chỉnh (SSE streaming)
+│   │   │   ├── agent/
+│   │   │   │   ├── tools/
+│   │   │   │   │   ├── __init__.py
+│   │   │   │   │   ├── context.py      # ToolContext (student_id, session_id, is_admin, request_id)
+│   │   │   │   │   ├── handlers.py     # Thực thi 5 Agent tools + kiểm tra quyền chống IDOR & HITL
+│   │   │   │   │   └── registry.py     # Khai báo Gemini FunctionDeclaration & Pydantic dispatch_tool()
+│   │   │   │   ├── __init__.py
+│   │   │   │   ├── guardrails.py       # Input/Output Guardrails 3 tầng, XML Isolation, Structured Output & PII Redaction
+│   │   │   │   ├── guardrail_corpus.json   # Bộ ngữ liệu huấn luyện cho ML Prompt-Injection Classifier
+│   │   │   │   ├── injection_classifier.py # Mô hình ML thuần Python phát hiện Prompt Injection
+│   │   │   │   ├── orchestrator.py     # AgentOrchestrator 4 trạng thái điều phối Sub-Agents
+│   │   │   │   ├── prompt_cache.py     # PromptCacheManager (SHA-256 prefix cache + TTL refresh)
+│   │   │   │   ├── router.py           # Deterministic Router (<1ms) & phân tầng model Fast/Strong
+│   │   │   │   └── sub_agents.py       # 3 Sub-Agents least-privilege: chitchat, regulation, student_audit
+│   │   │   ├── rag/
+│   │   │   │   ├── __init__.py
+│   │   │   │   ├── embedding.py        # Sinh vector với gemini-embedding-001 (768D)
+│   │   │   │   ├── rag_pipeline.py     # Điều phối RAG, Cross-Check 3 Pillars, auto-repair & LLM call
+│   │   │   │   └── reranker.py         # Local Hybrid Reranker thuần Python (Cosine + Keyword boost)
+│   │   │   ├── llm/
+│   │   │   │   ├── __init__.py
+│   │   │   │   └── llm.py              # GeminiLLM, Function Calling loop, SSE & Smart Offline Fallback
+│   │   │   ├── __init__.py
 │   │   │   ├── ocr_service.py          # Bóc tách văn bản PDF và Gemini Vision OCR
 │   │   │   └── voice_service.py        # Xử lý âm thanh đa phương thức
 │   │   ├── utils/
-│   │   │   ├── text_splitter.py        # Cắt văn bản thông minh (Chương, Điều, Khoản)
-│   │   │   └── file_handler.py         # Quản lý lưu trữ và dọn dẹp file tạm an toàn
-│   │   └── main.py                     # Khởi tạo FastAPI App, lifespan và mount StaticFiles
+│   │   │   ├── file_handler.py         # Lưu trữ và dọn dẹp file tạm an toàn
+│   │   │   └── text_splitter.py        # Cắt văn bản theo cấu trúc Chương, Điều, Khoản
+│   │   ├── main.py                     # FastAPI App, StaticFiles, /, /admin, /api/v1/status & /health
+│   │   └── mcp_server.py               # FastMCP Thin Adapter Server (stdio mặc định / SSE cổng 8001)
+│   ├── tests/
+│   │   ├── test_agent_eval.py                  # 18 kịch bản đánh giá Agent Eval (TC01–TC18)
+│   │   ├── test_agent_tools.py                 # Kiểm thử 5 Agent tools (bao gồm HITL) & Function Calling
+│   │   ├── test_logging.py                     # Kiểm thử JSON Log, X-Request-ID & redaction
+│   │   ├── test_mcp_server.py                  # Kiểm thử FastMCP Server, 4 tools, anti-IDOR & resource GPA
+│   │   ├── test_ml_guardrails.py               # Kiểm thử Guardrails 3 tầng (Regex + ML Classifier + LLM Judge)
+│   │   ├── test_multi_model_orchestrator.py    # Kiểm thử Multi-Model Orchestrator & Sub-Agents least-privilege
+│   │   ├── test_phase1_p0_security.py          # Kiểm thử bảo mật P0, git hygiene, Admin PIN, RBAC & seed protection
+│   │   ├── test_prompt_cache.py                # Kiểm thử Gemini Context Prompt Caching
+│   │   ├── test_qdrant_repo.py                 # Kiểm thử QdrantVectorRepository, dual-write & fail-open
+│   │   ├── test_rag_e2e.py                     # Kiểm thử E2E cổng / & /admin, Auth, RAG & SSE
+│   │   ├── test_rag_pipeline_fixes.py          # Kiểm thử chi tiết các bản vá rag_pipeline.py
+│   │   ├── test_reranker.py                    # Kiểm thử Local Hybrid Reranker (Cosine + Keyword boost)
+│   │   ├── test_security_guardrails_router.py  # Kiểm thử Anti-IDOR, Guardrails & Router
+│   │   ├── test_structured_output.py           # Kiểm thử Structured Output, escalation & SSE done metadata
+│   │   ├── test_student_auth_hitl.py           # Kiểm thử Student HMAC Token, chống bypass anti-IDOR & HITL
+│   │   └── test_telemetry.py                   # Kiểm thử OpenTelemetry JSONL, Langfuse fail-open & /admin/traces
 │   ├── data_sample/
-│   │   └── quy_che_dao_tao_ntu.txt     # Bộ dữ liệu mẫu Quy chế Đào tạo tín chỉ NTU (UTF-8)
-│   ├── data_temp/                      # Thư mục lưu file tải lên tạm thời
-│   ├── docs/
-│   │   └── API_REFERENCE.md            # Tài liệu kỹ thuật đặc tả chi tiết toàn bộ API
-│   ├── .env.example                    # File mẫu khai báo các biến môi trường
-│   ├── requirements.txt                # Danh mục các gói thư viện Python
-│   ├── seed_ntu_data.py                # Script tự động nạp dữ liệu mẫu vào MongoDB
-│   ├── setup_local_mongo.py            # Script khởi tạo database và indexes MongoDB Local
-│   └── test_rag_e2e.py                 # Bộ kịch bản kiểm thử tích hợp End-to-End (E2E)
-├── frontend/
-│   ├── assets/
-│   │   └── ntu-logo.svg                # Biểu trưng học thuật vector SVG Đại học Nguyễn Trãi
-│   ├── css/
-│   │   └── style.css                   # Thiết kế Modern Academic UI, Markdown, Badges
-│   ├── js/
-│   │   ├── api.js                      # Client SDK gọi RESTful & giải mã SSE streaming
-│   │   ├── voice.js                    # Quản lý ghi âm Microphone STT và Web Speech TTS
-│   │   └── main.js                     # Điều phối giao diện người dùng, Markdown và sự kiện
-│   └── index.html                      # Giao diện chính Single-Page của NTU EduBot
-├── .gitignore                          # Cấu hình loại trừ git cho Python, cache và dữ liệu tạm
-├── README.md                           # Tài liệu kỹ thuật tổng quan đồ án
-└── run_edubot.bat                      # Script 1-Click tự động hóa khởi chạy trên Windows
+│   │   ├── quy_che_dao_tao_ntu.txt             # Bộ dữ liệu mẫu Quy chế Đào tạo tín chỉ NTU
+│   │   ├── quy_dinh_datn_hoc_thuat_ntu.txt     # Quy định Đồ án Tốt nghiệp & Thực tập (datn)
+│   │   ├── quy_dinh_dlib_ntu.txt               # Hướng dẫn khai thác Thư viện số DLib (dlib)
+│   │   └── tong_quan_dai_hoc_nguyen_trai_ntu.md # Tài liệu giới thiệu tổng quan Đại học Nguyễn Trãi
+│   ├── logs/                           # Chứa ntu_edubot.log và otel_traces.jsonl (git-ignored)
+│   ├── .env.example                    # File mẫu biến môi trường (Zero-Docker mặc định, không chứa key thật)
+│   ├── conftest.py                     # Fixture cô lập database test (ntu_edubot_test_db)
+│   ├── pytest.ini                      # Cấu hình pytest (asyncio_mode = auto, testpaths = tests)
+│   └── requirements.txt                # 18 gói thư viện lõi Python
+├── scripts/
+│   ├── db/
+│   │   ├── seed_ntu_data.py            # Script nạp dữ liệu quy chế mẫu vào MongoDB/Vector Store
+│   │   ├── setup_local_mongo.py        # Script khởi tạo 6 collections, indexes và ntu_gpa_config
+│   │   └── sync_mongo_to_qdrant.py     # Script đồng bộ toàn bộ chunks từ MongoDB sang Qdrant khi demo
+│   └── dev/
+│       └── update_map_and_allcode.py   # Công cụ đồng bộ map.txt và allcode.txt
+├── .gitignore
+├── allcode.txt                         # Tổng hợp mã nguồn tham chiếu tự động
+├── docker-compose.yml                  # Định nghĩa service Qdrant tùy chọn khi chạy demo qua Docker
+├── map.txt                             # Bản đồ cấu trúc tệp toàn dự án
+├── README.md
+└── run_edubot.bat                      # Script 1-Click khởi chạy tự động trên Windows (kèm autostart Qdrant cục bộ)
 ```
 
 ---
 
-## ⚡ 5. Hướng dẫn Khởi chạy Nhanh (Quick Start)
+## ⚡ 7. Hướng dẫn Khởi chạy Nhanh (Quick Start)
 
 ### Cách 1: Khởi chạy Tự động 1-Click trên Windows (Khuyên dùng)
-Tại thư mục gốc `NTU-Edubot/`, chỉ cần nhấp đúp chuột vào file:
+
+Tại thư mục gốc `NTU-Edubot/`, nhấp đúp vào:
 👉 **`run_edubot.bat`**
 
-File script sẽ tự động:
-1. Tạo môi trường ảo `.venv` và cài đặt đầy đủ thư viện từ `requirements.txt`.
-2. Kích hoạt môi trường và kiểm tra dữ liệu quy chế mẫu trong MongoDB.
-3. Tự động nạp dữ liệu quy chế nếu cơ sở dữ liệu còn trống.
-4. Tự động mở trình duyệt web tại [http://localhost:8000](http://localhost:8000).
-5. Khởi chạy máy chủ FastAPI Backend.
+Script tự động thực hiện tuần tự:
+1. Kiểm tra và tạo/kích hoạt môi trường ảo `.venv`, cài thư viện từ `backend/requirements.txt`.
+2. Kiểm tra dữ liệu hạt giống trong MongoDB (`ntu_quy_che_2026`); tự nạp nếu chưa có.
+3. Đọc `backend/.env`: nếu `VECTOR_BACKEND=qdrant` và `QDRANT_URL` trỏ về `localhost` / `127.0.0.1`, tự kiểm tra `http://localhost:6333/readyz` và khởi chạy thu nhỏ binary `E:\tools\qdrant\qdrant.exe` (hoặc biến môi trường `QDRANT_BIN`) đúng thư mục chứa `storage`, nếu lỗi sau 15 giây vẫn fail-open để chạy Uvicorn bình thường.
+4. Khởi chạy máy chủ Uvicorn tại cổng `8000` và mở trình duyệt tới `/docs` (sau đó truy cập ngay Cổng Sinh viên tại `/` và Cổng Giáo vụ tại `/admin`).
 
----
+### Cách 2: Khởi chạy Thủ công
 
-### Cách 2: Khởi chạy Thủ công từng bước
+#### Bước 1: Tạo và kích hoạt Môi trường ảo
 
-#### Bước 1: Khởi tạo và kích hoạt Môi trường ảo
 ```bash
-# Trên Windows:
+# Windows (CMD):
 python -m venv .venv
 .\.venv\Scripts\activate
 
-# Trên Linux / macOS:
+# Linux / macOS / Git Bash:
 python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-#### Bước 2: Cài đặt các thư viện cần thiết
+#### Bước 2: Cài đặt thư viện
+
 ```bash
 pip install --upgrade pip
 pip install -r backend/requirements.txt
 ```
 
-#### Bước 3: Thiết lập file cấu hình môi trường `.env`
-Sao chép file mẫu `backend/.env.example` thành `backend/.env`:
+#### Bước 3: Sao chép & điền biến môi trường `backend/.env`
+
 ```bash
-# Trên Windows:
+# Windows CMD:
 copy backend\.env.example backend\.env
 
-# Trên Linux / macOS:
+# Linux / macOS / Git Bash:
 cp backend/.env.example backend/.env
 ```
 
-Mở file `backend/.env` và thiết lập các tham số:
+Mở `backend/.env` (tệp này bị `.gitignore` loại trừ hoàn toàn, tuyệt đối không commit) và điền thông tin nội bộ của bạn theo mẫu:
+
 ```env
 APP_NAME="NTU EduBot API"
 
-# MongoDB Local (Compass) hoặc MongoDB Atlas Cloud
+# MongoDB Local hoặc Atlas (Nguồn chân lý)
 MONGO_URI="mongodb://localhost:27017"
 MONGO_DB_NAME="ntu_edubot_db"
-VECTOR_COLLECTION="document_chunks"
-CHAT_COLLECTION="chat_histories"
-VECTOR_INDEX_NAME="vector_index"
 
-# Gemini API Keys (Cho phép nhiều keys phân cách bằng dấu phẩy)
-GEMINI_API_KEYS="AIzaSy...,AIzaSy..."
+# Bảo mật Admin, Sinh viên & CORS (tự đặt trong backend/.env)
+ADMIN_PIN="<your_admin_pin>"
+ADMIN_TOKEN_SECRET="<your_random_32_byte_secret>"
+STUDENT_TOKEN_SECRET="<your_separate_student_secret>"
+CORS_ALLOWED_ORIGINS="http://localhost:8000,http://127.0.0.1:8000"
+# Lưu ý Production: đổi/tắt STUDENT_DEFAULT_PIN="123456" và không để trống STUDENT_TOKEN_SECRET
 
-# Cohere API Key (Dùng cho bước Tái xếp hạng Rerank)
-COHERE_API_KEY="your_cohere_api_key_here"
+# Gemini API Keys (1 hoặc nhiều key cách nhau dấu phẩy để xoay vòng)
+GEMINI_API_KEYS="<your_gemini_api_key_1>,<your_gemini_api_key_2>"
 
-# Cấu hình Mô hình AI
-EMBEDDING_MODEL="text-embedding-004"
-LLM_MODEL="gemini-3.8-flash"
-RERANK_MODEL="rerank-v3.5"
+# Mô hình AI chuẩn hóa
+EMBEDDING_MODEL="gemini-embedding-001"
+EMBEDDING_DIMENSION="768"
+LLM_MODEL="gemini-2.5-flash"
+LLM_FAST_MODEL="gemini-2.5-flash-lite"
+LLM_STRONG_MODEL="gemini-2.5-flash"
+
+# Chế độ Mặc định Local (Zero-Docker, Fail-Open)
+VECTOR_BACKEND="mongodb"
+OTEL_ENABLED="true"
+OTEL_TRACE_FILE="logs/otel_traces.jsonl"
+LANGFUSE_HOST=""
+LANGFUSE_PUBLIC_KEY=""
+LANGFUSE_SECRET_KEY=""
 ```
 
-#### Bước 4: Khởi tạo Database & Nạp Dữ liệu Quy chế Mẫu
+#### 🔀 Hai chế độ Cấu hình Môi trường (Local vs Demo Nâng cao)
+
+| Chế độ | Vector Store | Observability / Traces | Cách kích hoạt nhanh |
+| :--- | :--- | :--- | :--- |
+| **Mặc định Local (Zero-Docker, Fail-Open)** | `VECTOR_BACKEND="mongodb"` (tìm kiếm trực tiếp trên MongoDB, không cần Docker hay Qdrant) | Để trống `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_HOST`, `OTEL_EXPORTER_OTLP_ENDPOINT`; trace ghi cục bộ tại `backend/logs/otel_traces.jsonl` và xem ngay ở tab **Traces** trên `/admin` | Chỉ cần MongoDB đang chạy + `GEMINI_API_KEYS` hợp lệ trong `backend/.env`. |
+| **Chế độ Nâng cao khi Demo** | Đổi `VECTOR_BACKEND="qdrant"` trong `backend/.env` (vẫn tự động **fail-open** về MongoDB nếu Qdrant ngừng hoạt động) | Điền thêm `LANGFUSE_PUBLIC_KEY` và `LANGFUSE_SECRET_KEY` (tùy chọn `LANGFUSE_HOST`) trong `backend/.env` để đẩy span song song lên **Langfuse Cloud** | Khởi chạy Qdrant qua binary standalone (`E:\tools\qdrant\qdrant.exe` — được `run_edubot.bat` tự mở) hoặc `docker compose up -d qdrant` (`docker-compose.yml`), rồi chạy `python scripts/db/sync_mongo_to_qdrant.py`. |
+
+#### 🔒 Lưu ý bảo mật khi triển khai Production
+
+- **Tắt/đổi `STUDENT_DEFAULT_PIN`:** Giá trị `STUDENT_DEFAULT_PIN="123456"` chỉ phục vụ tự khởi tạo tài khoản demo cục bộ. Khi đưa lên môi trường thật, bắt buộc đổi hoặc vô hiệu hóa PIN mặc định và cấu hình riêng `STUDENT_TOKEN_SECRET` (`>= 32` ký tự, tách biệt với `ADMIN_TOKEN_SECRET`).
+- **CORS tường minh (`CORS_ALLOWED_ORIGINS`):** Không dùng wildcard `*` khi bật cookie đăng nhập (`allow_credentials=True`); chỉ khai báo các origin được phép như `http://localhost:8000,http://127.0.0.1:8000` (hoặc tên miền chính thức của NTU).
+
+#### Bước 4: Khởi tạo Database & Nạp dữ liệu mẫu
+
 ```bash
-# Khởi tạo collections và indexes trong MongoDB:
-python backend/setup_local_mongo.py
-
-# Nạp dữ liệu Quy chế Học vụ Đại học Nguyễn Trãi vào cơ sở tri thức:
-python backend/seed_ntu_data.py
+python scripts/db/setup_local_mongo.py
+python scripts/db/seed_ntu_data.py
+# Nếu chuyển sang VECTOR_BACKEND="qdrant", đồng bộ thêm sang Qdrant:
+# python scripts/db/sync_mongo_to_qdrant.py
 ```
 
-#### Bước 5: Chạy Kiểm thử Tích hợp (E2E Integration Test)
-```bash
-python backend/test_rag_e2e.py
-```
+#### Bước 5: Khởi chạy Máy chủ Uvicorn
 
-#### Bước 6: Khởi chạy Máy chủ Uvicorn
 ```bash
 cd backend
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
-Truy cập ứng dụng ngay tại:
-- **Giao diện Web**: [http://localhost:8000](http://localhost:8000)
-- **Tài liệu Swagger UI**: [http://localhost:8000/docs](http://localhost:8000/docs)
+
+- **Cổng Sinh viên**: [http://localhost:8000/](http://localhost:8000/)
+- **Cổng Giáo vụ & Quản trị**: [http://localhost:8000/admin](http://localhost:8000/admin)
+- **Trạng thái API JSON**: [http://localhost:8000/api/v1/status](http://localhost:8000/api/v1/status)
+- **Health Check**: [http://localhost:8000/health](http://localhost:8000/health)
+- **Swagger UI / ReDoc**: [http://localhost:8000/docs](http://localhost:8000/docs) · [http://localhost:8000/redoc](http://localhost:8000/redoc)
 
 ---
 
-## 📡 6. Danh mục API Endpoints
+## 🧪 8. Kiểm thử Tự động & Agent Eval (`pytest`)
 
-Hệ thống cung cấp đầy đủ 10 RESTful & SSE Endpoints phục vụ toàn diện các nghiệp vụ:
+Toàn bộ **16 bộ kiểm thử tự động** chạy cô lập hoàn toàn trên database riêng `ntu_edubot_test_db` (cấu hình tự động qua `backend/conftest.py`, không làm thay đổi dữ liệu trên `ntu_edubot_db`):
 
-| Nhóm | Phương thức | Endpoint | Chức năng |
-|:---|:---:|:---|:---|
-| **Hệ thống** | `GET` | `/health` | Kiểm tra tình trạng kết nối DB và số lượng Gemini API Keys |
-| **Giao diện** | `GET` | `/` | Trả về trực tiếp giao diện Web Single-Page Application |
-| **Hỏi đáp RAG** | `POST` | `/api/v1/chat/stream` | Hỏi đáp quy chế trả về dạng **Server-Sent Events (SSE)** |
-| **Hỏi đáp RAG** | `POST` | `/api/v1/chat/message` | Hỏi đáp quy chế trả lời một lần (Non-streaming) kèm trích dẫn |
-| **Hội thoại** | `GET` | `/api/v1/chat/history/{session_id}` | Truy xuất lịch sử hội thoại của một phiên |
-| **Hội thoại** | `DELETE` | `/api/v1/chat/history/{session_id}` | Xóa sạch lịch sử tin nhắn của một phiên |
-| **Quy chế** | `POST` | `/api/v1/documents/upload` | Tải lên tài liệu quy chế (PDF, Scan ảnh, Text) kèm OCR và Embedding |
-| **Quy chế** | `GET` | `/api/v1/documents/list` | Liệt kê danh mục các văn bản quy chế đã được lập chỉ mục |
-| **Quy chế** | `DELETE` | `/api/v1/documents/{doc_id}` | Xóa toàn bộ vector chunks của văn bản quy chế theo ID |
-| **Giọng nói** | `POST` | `/api/v1/voice/transcribe` | Chuyển đổi âm thanh ghi âm thành chữ tiếng Việt (Gemini Multimodal STT) |
-| **Giọng nói** | `GET` | `/api/v1/voice/config` | Cung cấp tham số cấu hình giọng đọc tiếng Việt cho Web Speech API |
+```bash
+# Git Bash (từ thư mục gốc NTU-Edubot):
+PYTHONPATH=backend .venv/Scripts/python.exe -m pytest backend/tests/ -v
+```
 
-👉 *Xem chi tiết Request Body Schema, Response JSON và giao thức SSE tại: [API_REFERENCE.md](backend/docs/API_REFERENCE.md)*.
+```cmd
+:: Windows CMD (từ thư mục gốc NTU-Edubot):
+set PYTHONPATH=backend && .venv\Scripts\python.exe -m pytest backend\tests\ -v
+```
+
+| STT | File Kiểm thử                        | Phạm vi Bao phủ                                                                                   |
+| :-: | :----------------------------------- | :------------------------------------------------------------------------------------------------ |
+|  1  | `test_agent_eval.py`                 | 18 kịch bản Eval đầu-cuối (`TC01`–`TC18`): quy chế, ĐATN, DLib, OCR, Injection, Anti-IDOR & SSE  |
+|  2  | `test_agent_tools.py`                | 5 Agent tools (bao gồm `gui_yeu_cau_giao_vu` HITL), Pydantic schema & vòng lặp Function Calling   |
+|  3  | `test_logging.py`                    | Format JSON log một dòng UTF-8, `X-Request-ID`, `RotatingFileHandler` và ẩn secret                |
+|  4  | `test_mcp_server.py`                 | FastMCP Server (`ntu-edubot-mcp`): 4 MCP tools, chống IDOR, resource `ntu://gpa/config` & CLI SSE |
+|  5  | `test_ml_guardrails.py`              | Defense-in-Depth Guardrails 3 tầng (Regex → Pure-Python ML classifier → optional LLM Judge)       |
+|  6  | `test_multi_model_orchestrator.py`   | Định tuyến đa mô hình (`LLM_FAST_MODEL` / `LLM_STRONG_MODEL`), Sub-Agents & Orchestrator 4 bước   |
+|  7  | `test_phase1_p0_security.py`         | Bảo mật P0, git hygiene (`.env` exclusion), Admin PIN, RBAC, cô lập đa người dùng & bảo vệ seed  |
+|  8  | `test_prompt_cache.py`               | Gemini Context Prompt Caching (`prefix_hash` SHA-256, TTL refresh, fallback khi cache hết hạn)    |
+|  9  | `test_qdrant_repo.py`                | `QdrantVectorRepository`, `RoutingVectorRepository`, dual-write, fail-open & reset cache khi lỗi  |
+| 10  | `test_rag_e2e.py`                    | Kiểm thử E2E cổng `/` & `/admin`, `/health`, `/api/v1/status`, Auth, 4 chế độ RAG & SSE           |
+| 11  | `test_rag_pipeline_fixes.py`         | Unit test các bản vá `rag_pipeline.py`: `classify_intent`, XML, `kw_score` 0.15/0.22, Cross-Check |
+| 12  | `test_reranker.py`                   | Local Hybrid Reranker thuần Python (Cosine Similarity + Vietnamese legal/keyword boost)           |
+| 13  | `test_security_guardrails_router.py` | Chống IDOR, XML `<student_upload>`, Input/Output Guardrails & Deterministic Router `<1ms`         |
+| 14  | `test_structured_output.py`          | Schema Structured Output, fail-safe JSON, PII redaction, tự chuyển Giáo vụ & SSE `done` metadata  |
+| 15  | `test_student_auth_hitl.py`          | Student HMAC Token, PBKDF2 PIN hash, HITL workflow & hồi quy khóa các lỗ hổng bypass anti-IDOR    |
+| 16  | `test_telemetry.py`                  | OpenTelemetry `LocalJsonlSpanProcessor`, fail-open OTLP/Langfuse, chi phí GenAI & `/admin/traces` |
 
 ---
 
-## 🎯 7. Tính năng Nổi bật Dành cho Người dùng
+## 📡 9. Danh mục API Endpoints
 
-1. **Giao diện Web Chuẩn Academic**:
-   - Bố cục 2 cột tiện lợi: Cột trái quản lý kho tài liệu và tải lên quy chế mới; cột phải là không gian trò chuyện thông minh.
-   - 4 thẻ câu hỏi gợi ý nhanh dựa trên các vấn đề sinh viên NTU quan tâm nhất (Học bổng, Cảnh báo học vụ, Học lại/Cải thiện điểm, Điều kiện làm đồ án).
-2. **Trích dẫn Căn cứ Pháp lý Minh bạch**:
-   - Mọi câu trả lời đều có bảng trích dẫn cụ thể tên Điều, tên Khoản, tên văn bản và điểm số liên quan (% Relevance).
-   - Tự động làm nổi bật các từ khóa quy chế như `Điều 5`, `Khoản 2`, `CHƯƠNG I` dưới dạng huy hiệu màu trực quan.
-3. **Dual-Mode Voice (Giọng nói 2 chiều)**:
-   - Thu âm câu hỏi trực tiếp bằng Microphone (có hiệu ứng sóng âm động), chuyển thành văn bản tức thì bằng Gemini AI.
-   - Nút "Nghe đọc" dưới mỗi câu trả lời kèm công tắc "Tự động đọc (Auto-TTS)" giúp sinh viên khiếm thị hoặc bận rộn dễ dàng tiếp cận thông tin.
+| Nhóm                         |    Phương thức     | Endpoint                                           | Chức năng                                                                               |
+| :--------------------------- | :----------------: | :------------------------------------------------- | :-------------------------------------------------------------------------------------- |
+| **Cổng Giao diện & Hệ thống** |       `GET`       | `/`                                                | Phục vụ **Cổng Sinh viên** (`frontend/index.html`)                                      |
+| **Cổng Giao diện & Hệ thống** |       `GET`       | `/admin`                                           | Phục vụ **Cổng Giáo vụ & Quản trị** (`frontend/admin.html`)                             |
+| **Cổng Giao diện & Hệ thống** |       `GET`       | `/api/v1/status`                                   | Trạng thái API Backend JSON (`app_name`, `status`, `docs_url`, `api_v1`)                |
+| **Cổng Giao diện & Hệ thống** |       `GET`       | `/health`                                          | Kiểm tra MongoDB, Vector Store (`mongodb`/`qdrant`) và Gemini API Keys sẵn sàng         |
+| **Cổng Giao diện & Hệ thống** |       `GET`       | `/docs` · `/redoc`                                 | Tài liệu OpenAPI tương tác (Swagger UI & ReDoc)                                         |
+| **Xác thực Giáo vụ**         |       `POST`       | `/api/v1/auth/admin-login`                         | Đăng nhập Giáo vụ bằng `ADMIN_PIN`, cấp Bearer token & HttpOnly cookie                  |
+| **Xác thực Giáo vụ**         |       `GET`        | `/api/v1/auth/admin-me`                            | Kiểm tra trạng thái phiên đăng nhập Giáo vụ hiện tại                                    |
+| **Xác thực Giáo vụ**         |       `POST`       | `/api/v1/auth/admin-logout`                        | Đăng xuất phiên Giáo vụ và xóa cookie                                                   |
+| **Xác thực Sinh viên**       |       `POST`       | `/api/v1/auth/student/login`                       | Đăng nhập Sinh viên bằng MSSV + PIN (PBKDF2), cấp Signed HMAC Token & cookie            |
+| **Xác thực Sinh viên**       |       `GET`        | `/api/v1/auth/student/me`                          | Kiểm tra thông tin phiên Sinh viên đã xác thực                                          |
+| **Xác thực Sinh viên**       |       `POST`       | `/api/v1/auth/student/logout`                      | Đăng xuất tài khoản Sinh viên và xóa cookie                                             |
+| **Giám sát & HITL (Admin)**  |       `GET`        | `/api/v1/admin/traces`                             | Đọc OpenTelemetry traces cục bộ gom nhóm theo `trace_id` & thống kê token/latency/cost  |
+| **Giám sát & HITL (Admin)**  |       `GET`        | `/api/v1/admin/approvals`                          | Liệt kê yêu cầu học vụ HITL (`status=pending_approval` / `approved` / `rejected`)       |
+| **Giám sát & HITL (Admin)**  |       `POST`       | `/api/v1/admin/approvals/{request_id}/decision`    | Phê duyệt (`approved`) hoặc từ chối (`rejected`) yêu cầu HITL đang chờ xử lý            |
+| **Hỏi đáp AI Agent**         |       `POST`       | `/api/v1/chat/stream`                              | Hỏi đáp Multi-Agent + RAG trả về **SSE** (`sources`, `message`, `done`, `error`)        |
+| **Hỏi đáp AI Agent**         |       `POST`       | `/api/v1/chat/message` _(alias `POST /api/v1/chat`)_ | Hỏi đáp Non-streaming trả về Structured Output (`ChatResponse`) kèm căn cứ trích dẫn    |
+| **Lịch sử Tin nhắn**         |  `GET` / `DELETE`  | `/api/v1/chat/history/{session_id}`                | Truy xuất lịch sử (kiểm tra chính chủ/Admin) hoặc xóa mềm phiên vào Thùng rác           |
+| **Quản lý Phiên**            |       `GET`        | `/api/v1/chat/sessions`                            | Danh sách phiên chat theo sinh viên (`status=active` / `trash` / `all`)                 |
+| **Quản lý Phiên**            |      `PATCH`       | `/api/v1/chat/sessions/{session_id}`               | Đổi tên hoặc ghim/bỏ ghim phiên chat                                                    |
+| **Quản lý Phiên**            |      `DELETE`      | `/api/v1/chat/sessions/{session_id}`               | Xóa mềm phiên chat vào Thùng rác (lưu giữ 30 ngày)                                      |
+| **Quản lý Phiên**            |       `POST`       | `/api/v1/chat/sessions/{session_id}/restore`       | Khôi phục phiên chat từ Thùng rác                                                       |
+| **Quản lý Phiên**            |      `DELETE`      | `/api/v1/chat/sessions/{session_id}/permanent`     | Xóa vĩnh viễn phiên chat và toàn bộ tin nhắn liên quan                                  |
+| **Quản lý Phiên**            |      `DELETE`      | `/api/v1/chat/sessions/all`                        | Xóa mềm toàn bộ phiên đang hoạt động của sinh viên (hoặc toàn cục với Admin)            |
+| **Quản lý Phiên**            |      `DELETE`      | `/api/v1/chat/sessions/trash/empty`                | Làm trống Thùng rác (xóa vĩnh viễn toàn bộ phiên đã xóa mềm)                            |
+| **Sao lưu & Xuất file**      |       `GET`        | `/api/v1/chat/sessions/{session_id}/export-word`   | Xuất toàn bộ cuộc trò chuyện của phiên thành tệp Word (`.doc`)                          |
+| **Sao lưu & Xuất file**      |       `GET`        | `/api/v1/chat/sessions/export-json`                | Xuất phiên và lịch sử hội thoại của sinh viên ra file JSON Backup                       |
+| **Sao lưu & Xuất file**      |       `POST`       | `/api/v1/chat/sessions/import-json`                | Nhập/khôi phục dữ liệu từ JSON Backup (tự động remap chống ghi đè phiên người khác)     |
+| **Thống kê & Cấu hình GPA**  |       `GET`        | `/api/v1/chat/admin-stats`                         | Thống kê văn bản, chunks, phiên chat, tin nhắn và sinh viên theo thời gian thực (Admin) |
+| **Thống kê & Cấu hình GPA**  |       `GET`        | `/api/v1/chat/admin-overview-details`              | Chi tiết danh sách sinh viên và phiên tư vấn gần đây cho Admin modal (Admin)            |
+| **Thống kê & Cấu hình GPA**  |       `GET`        | `/api/v1/chat/gpa-config`                          | Lấy cấu hình trọng số, thang điểm quy đổi & ngưỡng xét học bổng hiện hành               |
+| **Thống kê & Cấu hình GPA**  |       `PUT`        | `/api/v1/chat/gpa-config`                          | Cập nhật cấu hình công thức GPA & học bổng NTU (Admin)                                  |
+| **Thống kê & Cấu hình GPA**  |       `POST`       | `/api/v1/chat/gpa-config/reset`                    | Khôi phục cấu hình GPA & học bổng mặc định NTU (Admin)                                  |
+| **Quản lý Tài liệu**         |       `POST`       | `/api/v1/documents/upload`                         | Nạp tài liệu (PDF, Ảnh, Text, Word) phân quyền `official` (Admin) / `student` (Token)   |
+| **Quản lý Tài liệu**         |       `POST`       | `/api/v1/documents/scan-camera`                    | Quét ảnh trực tiếp từ Live Camera + tiền xử lý Pillow + OCR + lập chỉ mục vector        |
+| **Quản lý Tài liệu**         |       `GET`        | `/api/v1/documents/list`                           | Liệt kê danh mục văn bản theo `scope` (`official` hoặc `student`)                       |
+| **Quản lý Tài liệu**         |       `GET`        | `/api/v1/documents/student`                        | Liệt kê danh sách tài liệu cá nhân của sinh viên đã xác thực                            |
+| **Quản lý Tài liệu**         |       `GET`        | `/api/v1/documents/{doc_id}/detail`                | Xem toàn bộ nội dung văn bản ghép theo thứ tự `chunk_index` (kèm auto-repair)           |
+| **Quản lý Tài liệu**         |       `GET`        | `/api/v1/documents/{doc_id}/file`                  | Xem trực tiếp hoặc tải tệp gốc lưu trong `DATA_STORAGE_DIR`                             |
+| **Quản lý Tài liệu**         | `PATCH` / `DELETE` | `/api/v1/documents/{doc_id}`                       | Đổi tên hoặc xóa văn bản (bảo vệ 3 văn bản gốc `ntu_*_2026`)                            |
+| **Quản lý Tài liệu**         |       `POST`       | `/api/v1/documents/restore-seed`                   | Khôi phục cả 3 văn bản quy chế gốc NTU từ `backend/data_sample/` (Admin)                |
+| **Giọng nói**                |       `POST`       | `/api/v1/voice/transcribe`                         | Chuyển giọng nói tiếng Việt thành văn bản (tối đa 50 MB)                                |
+| **Giọng nói**                |       `GET`        | `/api/v1/voice/config`                             | Lấy tham số giọng đọc tiếng Việt cho Web Speech API                                     |
+
+👉 _Xem lược đồ chi tiết & thử nghiệm trực tiếp các endpoint tại Swagger UI (`/docs`) và ReDoc (`/redoc`) sau khi khởi chạy máy chủ._
 
 ---
 
-## 📝 8. Giấy phép & Tác quyền (License)
+## 🔌 10. Kết nối MCP Server (`ntu-edubot-mcp`)
 
-Dự án phục vụ cộng đồng học sinh, sinh viên và cán bộ giảng viên **Trường Đại học Nguyễn Trãi (NTU)**.  
-Toàn bộ mã nguồn được xây dựng chuẩn mực theo kiến trúc Clean Architecture, sẵn sàng mở rộng và tích hợp vào Cổng thông tin đào tạo của Nhà trường.
-=======
-# NTU-ChatBot
-Backend: Python,MogoDB,Gemini API Frontend:JavaScript,HTML / CSS.
->>>>>>> 4bdaf8868c0a837c90d659e609d8252128b8a7ca
+NTU EduBot chuẩn hóa 4 công cụ Agent và 1 tài nguyên chỉ đọc qua giao thức **Model Context Protocol (MCP)** tại `backend/app/mcp_server.py` (mẫu Thin Adapter ủy quyền trực tiếp về `handlers.py` với kiểm soát anti-IDOR, không lộ công cụ xóa dữ liệu quản trị):
+
+- **4 MCP Tools**: `tra_quy_che`, `doc_file_sinh_vien`, `xuat_file_word`, `tra_cuu_cau_hinh_gpa`.
+- **1 MCP Resource (chỉ đọc)**: `ntu://gpa/config` (cấu hình thang điểm & học bổng NTU chuẩn JSON).
+
+### Chạy thủ công (Stdio hoặc SSE)
+
+```powershell
+# Chế độ stdio (mặc định — dùng cho Antigravity IDE / Claude Desktop / Cursor)
+$env:PYTHONPATH="backend"; .\.venv\Scripts\python.exe -m app.mcp_server
+
+# Chế độ HTTP SSE cục bộ (chỉ bind loopback 127.0.0.1 cổng 8001 theo mặc định)
+$env:PYTHONPATH="backend"; .\.venv\Scripts\python.exe -m app.mcp_server --transport sse --host 127.0.0.1 --port 8001
+```
+
+> **Lưu ý bảo mật MCP SSE:** Chế độ `--transport sse` mặc định khóa bind trên loopback (`127.0.0.1`). Các công cụ `doc_file_sinh_vien` và `xuat_file_word` hiện **chưa gắn token xác thực HTTP**, do đó server sẽ chặn bind ra địa chỉ ngoài loopback (như `0.0.0.0`) trừ khi truyền tường minh cờ `--allow-external` kèm cảnh báo bảo mật.
+
+### Mẫu cấu hình `mcp_config.json` cho Client ngoài
+
+```json
+{
+  "mcpServers": {
+    "ntu-edubot-mcp": {
+      "command": "E:\\NTU-Edubot\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "app.mcp_server"],
+      "env": {
+        "PYTHONPATH": "backend"
+      }
+    }
+  }
+}
+```
+
+---
+
+## 📝 11. Giấy phép & Tác quyền (License)
+
+Dự án Đồ án Tốt nghiệp (`DATN.K23`) phục vụ cộng đồng sinh viên và cán bộ giảng viên **Trường Đại học Nguyễn Trãi (NTU)**.  
+Mã nguồn tuân thủ kiến trúc phân lớp rõ ràng, bảo mật đa tầng và sẵn sàng tích hợp vào Cổng thông tin đào tạo của Nhà trường.

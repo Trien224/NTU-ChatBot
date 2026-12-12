@@ -1,0 +1,101 @@
+@startuml
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam roundcorner 8
+
+|Người dùng (SV / Giáo vụ)|
+start
+:Chọn tệp tải lên hoặc chụp ảnh từ Camera;
+
+|Giao diện (Frontend)|
+if (Người dùng đã đăng nhập?) then (Chưa)
+  :Mở hộp thoại đăng nhập (PIN Giáo vụ / MSSV + PIN);
+  stop
+else (Đã đăng nhập)
+endif
+:Gửi multipart/form-data tới /documents/upload hoặc /scan-camera;
+
+|Backend API (document.py)|
+:Kiểm tra tên tệp và phần mở rộng hợp lệ (is_allowed_file);
+if (Tệp hợp lệ và đúng định dạng?) then (Không)
+  :Trả lỗi HTTP 400 Bad Request;
+  |Giao diện (Frontend)|
+  :Thông báo định dạng tệp không được hỗ trợ;
+  stop
+else (Hợp lệ)
+endif
+
+|Backend API (document.py)|
+:Kiểm tra phân quyền scope & student_id (_resolve_upload_scope_and_student);
+if (Đủ quyền nạp official hoặc đúng chủ sở hữu student?) then (Không)
+  :Trả lỗi HTTP 401/403;
+  |Giao diện (Frontend)|
+  :Hiển thị lỗi phân quyền nạp tài liệu;
+  stop
+else (Hợp lệ)
+endif
+
+|Lưu trữ & Vector DB|
+:Ghi tệp tạm theo từng khối 1MB vào backend/data_temp/ (save_temp_file);
+if (Dung lượng vượt quá 50 MB?) then (Vượt ngưỡng)
+  :Xóa tệp tạm & Trả lỗi HTTP 413 Payload Too Large;
+  |Giao diện (Frontend)|
+  :Thông báo tệp vượt quá giới hạn 50 MB;
+  stop
+else (Hợp lệ)
+endif
+
+|Dịch vụ OCR & Tách đoạn|
+if (Là luồng Quét Camera scan-camera?) then (Có)
+  :Tiền xử lý ảnh Pillow (RGB, xoay EXIF, Autocontrast);
+else (Tải tệp thường)
+endif
+:Trích xuất văn bản theo định dạng (PyPDF / RapidOCR / Gemini Vision / python-docx / Excel / STT);
+if (Văn bản trích xuất rỗng?) then (Rỗng)
+  |Backend API (document.py)|
+  :Dọn tệp tạm & Trả lỗi HTTP 422 Unprocessable Entity;
+  |Giao diện (Frontend)|
+  :Cảnh báo không nhận diện được chữ trong tệp;
+  stop
+else (Có nội dung)
+endif
+
+|Dịch vụ OCR & Tách đoạn|
+:Tách đoạn theo cấu trúc Chương/Điều/Khoản/Mục lục (RegExTextSplitter);
+if (Số đoạn trích > 0?) then (Bằng 0)
+  |Backend API (document.py)|
+  :Dọn tệp tạm & Trả lỗi HTTP 422;
+  stop
+else (Hợp lệ)
+endif
+:Tạo Vector Embedding 768D theo lô (hoặc pseudo-embedding offline);
+
+|Lưu trữ & Vector DB|
+:Lưu chunks vào MongoDB (document_chunks hoặc student_chunks);
+if (VECTOR_BACKEND == qdrant?) then (Có)
+  :Ghi kép (Dual-write) điểm vector vào Qdrant;
+  if (Ghi Qdrant thất bại và QDRANT_FAIL_OPEN=false?) then (Có)
+    :Rollback xóa chunks ở MongoDB & Trả lỗi HTTP 500;
+    stop
+  else (Thành công hoặc Fail-open)
+  endif
+else (Chỉ MongoDB)
+endif
+
+|Backend API (document.py)|
+if (Phạm vi là official?) then (Có)
+  :Vô hiệu hóa bộ nhớ đệm PromptCacheManager;
+else (Phạm vi student)
+endif
+
+|Lưu trữ & Vector DB|
+:Sao chép tệp gốc vào data_storage/{doc_id}{ext};
+:Xóa tệp tạm trong backend/data_temp/ (finally);
+
+|Backend API (document.py)|
+:Trả về UploadResponse (doc_id, total_chunks, file_url);
+
+|Giao diện (Frontend)|
+:Gắn tài liệu vào thanh ngữ cảnh hoặc làm mới bảng Quy chế;
+stop
+@enduml

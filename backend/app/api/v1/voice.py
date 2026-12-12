@@ -2,6 +2,7 @@
 import logging
 from typing import Any, Dict
 from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from app.core.security import MAX_FILE_SIZE_BYTES
 from app.services.voice_service import voice_service
 
 logger = logging.getLogger(__name__)
@@ -32,7 +33,20 @@ async def transcribe_audio_endpoint(
         )
 
     try:
-        audio_bytes = await audio.read()
+        chunks = []
+        total_bytes = 0
+        while True:
+            chunk = await audio.read(1024 * 1024)
+            if not chunk:
+                break
+            total_bytes += len(chunk)
+            if total_bytes > MAX_FILE_SIZE_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="Tệp âm thanh vượt quá giới hạn 50 MB.",
+                )
+            chunks.append(chunk)
+        audio_bytes = b"".join(chunks)
         if not audio_bytes:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,

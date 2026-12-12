@@ -1,2588 +1,2471 @@
-/**
- * NTU EduBot - Main Application Controller
- * Google Gemini Web Ultra-Minimalist UI Architecture
- * Dynamic Home Mode (Centered Greeting & Omnibox) vs Active Chat Mode,
- * Single-line History Items, Regulations Library Modal, Multimodal Omnibox & SSE Streaming.
- */
+import * as api from "./api.js";
+import { animateCounter, slidePill, staggerReveal, swapTitle } from "./motion.js";
 
-document.addEventListener("DOMContentLoaded", () => {
-  // Application State
-  const state = {
-    sessionId: createFreshSessionId(),
-    topK: 5,
-    autoTTS: false,
-    isProcessing: false,
-    selectedFile: null,
-    selectedCameraFile: null,
-    selectedAttachmentFile: null,
-    renamingSessionId: null,
-    deletingSessionId: null,
-    deletingSessionName: "",
-    renamingDocId: null,
-    sessionsList: [],
-    allSessionsList: [],
-    cameraFacingMode: "environment",
-    mediaStream: null,
-    capturedBlob: null,
-    currentQuestion: "",
-    activeCitation: null,
-    studentId: localStorage.getItem("ntu_student_id") || "",
-    ragMode: "detail",
-    filterMode: "all",
-    searchQuery: "",
-    ttsSpeed: parseFloat(localStorage.getItem("ntu_tts_speed") || "1.0"),
+const STORAGE_STUDENT_KEY = "ntu_student_profile";
+
+const SEED_FILENAME_TO_DOC_ID = {
+  "quy_che_dao_tao_ntu.txt": "ntu_quy_che_2026",
+  "quy_dinh_datn_hoc_thuat_ntu.txt": "ntu_datn_2026",
+  "quy_dinh_dlib_ntu.txt": "ntu_dlib_guide_2026",
+};
+
+const MODE_CONFIG = {
+  rules: {
+    label: "Quy chế",
+    greeting: "Tra cứu quy chế học vụ NTU",
+    desc: "Hỏi đáp quy chế đào tạo tín chỉ, điều kiện học bổng, cảnh báo học vụ hoặc đối chiếu trực tiếp tài liệu bạn tải lên.",
+    placeholder: "Nhập câu hỏi về quy chế đào tạo, tín chỉ, học bổng NTU...",
+    suggestions: [
+      {
+        icon: "award",
+        title: "Điều kiện xét học bổng KKHT",
+        hint: "Mức GPA, điểm rèn luyện và số tín chỉ tối thiểu",
+        prompt: "Điều kiện để được xét học bổng khuyến khích học tập tại NTU là gì?",
+      },
+      {
+        icon: "scale",
+        title: "Ngưỡng cảnh báo học vụ",
+        hint: "Quy định học kỳ 1, các kỳ tiếp theo và tín chỉ F",
+        prompt: "Sinh viên bị cảnh báo học vụ khi GPA hoặc số tín chỉ nợ như thế nào?",
+      },
+      {
+        icon: "book",
+        title: "Đăng ký học lại và cải thiện điểm",
+        hint: "Quy định điểm F, điểm D và cách tính điểm lần cao nhất",
+        prompt: "Quy định đăng ký học lại khi bị điểm F và học cải thiện điểm tại NTU?",
+      },
+      {
+        icon: "folder",
+        title: "Điều kiện xét tốt nghiệp đại học",
+        hint: "Chuẩn đầu ra Ngoại ngữ, Tin học và ĐTB tích lũy",
+        prompt: "Điều kiện công nhận tốt nghiệp trình độ đại học tại Đại học Nguyễn Trãi là gì?",
+      },
+    ],
+  },
+  datn: {
+    label: "ĐATN",
+    greeting: "Quy định Đồ án Tốt nghiệp & Liêm chính",
+    desc: "Tra cứu điều kiện nhận ĐATN, quy cách trình bày báo cáo, tỷ lệ trùng lặp và quy trình bảo vệ.",
+    placeholder: "Hỏi về điều kiện nhận ĐATN, quy chuẩn trình bày, chống đạo văn...",
+    suggestions: [
+      {
+        icon: "book",
+        title: "Điều kiện nhận Đồ án Tốt nghiệp",
+        hint: "Tỷ lệ tín chỉ tích lũy và GPA tối thiểu",
+        prompt: "Sinh viên cần đáp ứng điều kiện gì để được giao đề tài Đồ án Tốt nghiệp?",
+      },
+      {
+        icon: "scale",
+        title: "Tỷ lệ trùng lặp & liêm chính học thuật",
+        hint: "Giới hạn kiểm tra đạo văn và quy định trích dẫn",
+        prompt: "Tỷ lệ trùng lặp tối đa cho phép đối với Đồ án Tốt nghiệp tại NTU là bao nhiêu?",
+      },
+      {
+        icon: "folder",
+        title: "Quy chuẩn trình bày báo cáo ĐATN",
+        hint: "Font chữ, khổ giấy, căn lề và giãn dòng chuẩn",
+        prompt: "Quy chuẩn trình bày báo cáo Đồ án Tốt nghiệp (font chữ, lề, giãn dòng) là gì?",
+      },
+      {
+        icon: "award",
+        title: "Chấm điểm và bảo vệ trước hội đồng",
+        hint: "Cơ cấu điểm hướng dẫn, phản biện và hội đồng",
+        prompt: "Quy trình bảo vệ và cách tính điểm Đồ án Tốt nghiệp được quy định thế nào?",
+      },
+    ],
+  },
+  dlib: {
+    label: "Thư viện số",
+    greeting: "Khai thác Thư viện số DLib NTU",
+    desc: "Hướng dẫn đăng nhập DLib, tìm kiếm giáo trình điện tử, khóa luận số và quy định bản quyền học liệu.",
+    placeholder: "Hỏi cách đăng nhập, tìm giáo trình, mượn tài liệu trên DLib NTU...",
+    suggestions: [
+      {
+        icon: "book",
+        title: "Đăng nhập Thư viện số DLib",
+        hint: "Tài khoản sinh viên và cổng truy cập trực tuyến",
+        prompt: "Cách đăng nhập và sử dụng tài khoản trên hệ thống Thư viện số DLib NTU?",
+      },
+      {
+        icon: "folder",
+        title: "Tìm kiếm giáo trình & tài liệu số",
+        hint: "Lọc theo khoa, từ khóa và tải tài liệu học tập",
+        prompt: "Làm sao để tìm kiếm và đọc giáo trình điện tử theo môn học trên DLib?",
+      },
+      {
+        icon: "scale",
+        title: "Quy định bản quyền học liệu điện tử",
+        hint: "Phạm vi sử dụng nội bộ và chia sẻ tài liệu",
+        prompt: "Quy định về bản quyền và khai thác học liệu điện tử trên thư viện số NTU?",
+      },
+      {
+        icon: "award",
+        title: "Tra cứu khóa luận & đề tài tham khảo",
+        hint: "Xem mẫu báo cáo và tài liệu lưu chiểu",
+        prompt: "Sinh viên có thể tra cứu khóa luận, đồ án các khóa trước trên DLib như thế nào?",
+      },
+    ],
+  },
+  docs: {
+    label: "Tài liệu",
+    greeting: "Đối chiếu Tài liệu cá nhân (3 Trụ cột)",
+    desc: "Tải lên bảng điểm, đề cương hoặc ảnh chụp tài liệu để EduBot đối chiếu trực tiếp với Quy chế & Công thức GPA NTU.",
+    placeholder: "Đặt câu hỏi hoặc yêu cầu tóm tắt, đối chiếu tài liệu bạn đã tải lên...",
+    suggestions: [
+      {
+        icon: "folder",
+        title: "Tóm tắt nội dung tài liệu vừa nạp",
+        hint: "Rút trích các mốc điểm, tín chỉ và nội dung chính",
+        prompt: "Hãy tóm tắt những nội dung chính trong tài liệu tôi vừa tải lên.",
+      },
+      {
+        icon: "scale",
+        title: "Đối chiếu bảng điểm với Quy chế NTU",
+        hint: "Lập bảng so sánh 3 trụ cột và đánh giá điều kiện",
+        prompt: "Đối chiếu tài liệu tôi vừa tải lên với Quy chế NTU và bảng chuẩn GPA hiện hành.",
+      },
+      {
+        icon: "award",
+        title: "Kiểm tra điều kiện học bổng từ tài liệu",
+        hint: "Xem có đạt mức Khá, Giỏi hay Xuất sắc không",
+        prompt: "Dựa vào tài liệu của tôi, tôi có đủ điều kiện xét học bổng khuyến khích học tập không?",
+      },
+      {
+        icon: "book",
+        title: "Rà soát lỗi thể thức / quy định",
+        hint: "Phát hiện điểm chưa khớp quy chuẩn đào tạo",
+        prompt: "Kiểm tra giúp tôi xem tài liệu này có điểm nào chưa phù hợp với quy định của trường không?",
+      },
+    ],
+  },
+};
+
+const SUGGESTION_ICONS = {
+  award: `<svg class="suggestion-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89L17 22l-5-3-5 3 1.523-9.11"/></svg>`,
+  scale: `<svg class="suggestion-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M5 7h14"/><path d="M3 14l3-7 3 7a3 3 0 0 1-6 0z"/><path d="M15 14l3-7 3 7a3 3 0 0 1-6 0z"/></svg>`,
+  book: `<svg class="suggestion-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
+  folder: `<svg class="suggestion-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+};
+
+const state = {
+  student: null,
+  sessionId: "",
+  sessionTitle: "Cuộc trò chuyện mới",
+  sessionPersisted: false,
+  searchMode: "rules",
+  sidebarStatus: "active",
+  sessions: [],
+  activeDocs: [],
+  isStreaming: false,
+  streamAbortController: null,
+  isUploading: false,
+  gpaConfig: null,
+  gpaRows: [],
+  voiceConfig: null,
+  isRecording: false,
+  mediaRecorder: null,
+  mediaStream: null,
+  audioChunks: [],
+  recordingSeconds: 0,
+  recordingTimerId: null,
+  speakingButtonEl: null,
+  pendingPostLoginAction: null,
+  confirmResolve: null,
+  sourceDataMap: new WeakMap(),
+};
+
+const dom = {};
+
+/* ==========================================================================
+   Utilities & Safe Rendering
+   ========================================================================== */
+
+function createSessionId(isAuthenticated) {
+  const prefix = isAuthenticated ? "sess" : "temp";
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+  }
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function escapeHtml(text) {
+  return String(text ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatTimer(totalSeconds) {
+  const mins = String(Math.floor(totalSeconds / 60)).padStart(2, "0");
+  const secs = String(totalSeconds % 60).padStart(2, "0");
+  return `${mins}:${secs}`;
+}
+
+function getInitials(name, fallback = "SV") {
+  const clean = (name || "").trim();
+  if (!clean) return fallback;
+  const parts = clean.split(/\s+/);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+function isNearBottom(el, threshold = 90) {
+  if (!el) return true;
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= threshold;
+}
+
+function scrollToBottom(smooth = false) {
+  if (!dom.chatViewport) return;
+  dom.chatViewport.scrollTo({
+    top: dom.chatViewport.scrollHeight,
+    behavior: smooth ? "smooth" : "auto",
+  });
+}
+
+function renderMarkdownSafe(markdownText) {
+  const raw = String(markdownText ?? "");
+  if (!raw.trim()) return "";
+
+  let sanitizedHtml = "";
+  if (typeof window.marked !== "undefined" && typeof window.DOMPurify !== "undefined") {
+    if (!renderMarkdownSafe._configured && typeof window.marked.setOptions === "function") {
+      window.marked.setOptions({ gfm: true, breaks: true });
+      renderMarkdownSafe._configured = true;
+    }
+    const parsed = window.marked.parse(raw);
+    sanitizedHtml = window.DOMPurify.sanitize(parsed, {
+      USE_PROFILES: { html: true },
+    });
+  } else {
+    sanitizedHtml = `<p>${escapeHtml(raw).replace(/\n/g, "<br />")}</p>`;
+  }
+
+  const container = document.createElement("div");
+  container.innerHTML = sanitizedHtml;
+
+  container.querySelectorAll("a").forEach((anchor) => {
+    anchor.setAttribute("target", "_blank");
+    anchor.setAttribute("rel", "noopener noreferrer");
+  });
+
+  container.querySelectorAll("table").forEach((table) => {
+    if (table.parentElement && table.parentElement.classList.contains("table-scroll-wrap")) return;
+    const wrapper = document.createElement("div");
+    wrapper.className = "table-scroll-wrap";
+    table.parentNode.insertBefore(wrapper, table);
+    wrapper.appendChild(table);
+  });
+
+  return container.innerHTML;
+}
+
+function normalizeTextForSpeech(markdownText) {
+  return String(markdownText ?? "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^\)]+\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^\)]+\)/g, "$1")
+    .replace(/\|(?:\s*[-:]+\s*\|)+/g, "\n")
+    .replace(/\|/g, ", ")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/^>\s*/gm, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/_{1,2}([^_]+)_{1,2}/g, "$1")
+    .replace(/≥/g, " lớn hơn hoặc bằng ")
+    .replace(/≤/g, " nhỏ hơn hoặc bằng ")
+    .replace(/%/g, " phần trăm ")
+    .replace(/\bGPA\b/g, "điểm trung bình G P A")
+    .replace(/\bĐRL\b/g, "điểm rèn luyện")
+    .replace(/\bĐATN\b/g, "đồ án tốt nghiệp")
+    .replace(/\bNTU\b/g, "Đại học Nguyễn Trãi")
+    .replace(/\s*\n+\s*/g, ". ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function extractDocIdFromSource(source) {
+  if (!source || typeof source !== "object") return null;
+  if (source.doc_id && String(source.doc_id).trim()) {
+    return String(source.doc_id).trim();
+  }
+  const chunkId = String(source.chunk_id || "").trim();
+  if (chunkId) {
+    const match = chunkId.match(/^(.+)_chunk_\d+$/);
+    if (match && match[1]) return match[1];
+  }
+  const filename = String(source.filename || "").trim().toLowerCase();
+  if (filename && SEED_FILENAME_TO_DOC_ID[filename]) {
+    return SEED_FILENAME_TO_DOC_ID[filename];
+  }
+  return null;
+}
+
+/* ==========================================================================
+   Toast & Modal Managers
+   ========================================================================== */
+
+function showToast(message, type = "info", durationMs = 4000) {
+  if (!dom.toastContainer || !message) return;
+  const toast = document.createElement("div");
+  toast.className = `toast toast-${type}`;
+
+  const dot = document.createElement("span");
+  dot.className = "toast-dot";
+  dot.setAttribute("aria-hidden", "true");
+
+  const msg = document.createElement("span");
+  msg.className = "toast-msg";
+  msg.textContent = message;
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "toast-close";
+  closeBtn.setAttribute("aria-label", "Đóng thông báo");
+  closeBtn.textContent = "×";
+
+  let timerId = null;
+  const dismiss = () => {
+    if (timerId) clearTimeout(timerId);
+    toast.remove();
   };
 
-  // DOM Elements Mapping
-  const elements = {
-    // App & Layout
-    appContainer: document.querySelector(".app-container"),
-    mainChat: document.getElementById("main-chat"),
-    chatTopBar: document.getElementById("chat-topbar"),
+  closeBtn.addEventListener("click", dismiss);
+  toast.append(dot, msg, closeBtn);
+  dom.toastContainer.appendChild(toast);
 
-    // Sidebar
-    sidebar: document.getElementById("sidebar"),
-    btnToggleSidebar: document.getElementById("btn-toggle-sidebar"),
-    btnToggleSidebarMobile: document.getElementById("btn-toggle-sidebar-mobile"),
-    btnSidebarSearch: document.getElementById("btn-sidebar-search"),
-    btnNewChat: document.getElementById("btn-new-chat"),
-    btnOpenDocsModal: document.getElementById("btn-open-docs-modal"),
-    btnSidebarGpaCalc: document.getElementById("btn-sidebar-gpa-calc"),
-    chatSessionsList: document.getElementById("chat-sessions-list"),
-    sessionsPinnedGroup: document.getElementById("sessions-pinned-group"),
-    sessionsPinnedList: document.getElementById("sessions-pinned-list"),
-    sessionsRecentGroup: document.getElementById("sessions-recent-group"),
-    sessionsRecentList: document.getElementById("sessions-recent-list"),
-    statusDot: document.getElementById("status-dot"),
-    statusText: document.getElementById("status-text"),
-    btnSidebarSettings: document.getElementById("btn-sidebar-settings"),
+  if (durationMs > 0) {
+    timerId = setTimeout(dismiss, durationMs);
+  }
+}
 
-    // Topbar Controls
-    btnExportWordTopbar: document.getElementById("btn-export-word-topbar"),
-    selectTopK: document.getElementById("select-topk"),
-    btnToggleTTS: document.getElementById("btn-toggle-tts"),
-    ttsIcon: document.getElementById("tts-icon"),
-    toggleAutoTTS: document.getElementById("toggle-auto-tts"),
-    btnToggleTheme: document.getElementById("btn-toggle-theme"),
-    themeIcon: document.getElementById("theme-icon"),
+function openModal(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal) return;
+  modal.hidden = false;
+  const focusTarget = modal.querySelector("input:not([hidden]):not([disabled]), select, textarea, button.btn-primary");
+  if (focusTarget) {
+    requestAnimationFrame(() => focusTarget.focus());
+  }
+}
 
-    // Workspace & Chat
-    chatMessages: document.getElementById("chat-messages"),
-    geminiContentArea: document.getElementById("gemini-content-area"),
-    geminiGreeting: document.getElementById("gemini-greeting"),
-    geminiPromptPills: document.getElementById("gemini-prompt-pills"),
+function closeModal(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal) return;
+  modal.hidden = true;
+  if (modalId === "modal-confirm" && typeof state.confirmResolve === "function") {
+    const resolve = state.confirmResolve;
+    state.confirmResolve = null;
+    resolve(false);
+  }
+}
 
-    // Gemini Omnibox
-    chatForm: document.getElementById("chat-form"),
-    chatInput: document.getElementById("chat-input"),
-    btnPlusMenu: document.getElementById("btn-plus-menu"),
-    geminiUploadMenu: document.getElementById("gemini-upload-menu"),
-    btnMic: document.getElementById("btn-mic"),
-    btnSend: document.getElementById("btn-send"),
+function closeAllModals() {
+  document.querySelectorAll(".modal-backdrop:not([hidden])").forEach((el) => {
+    closeModal(el.id);
+  });
+}
 
-    // Attachment Preview Bar
-    chatAttachmentBar: document.getElementById("chat-attachment-bar"),
-    attachmentIcon: document.getElementById("attachment-icon"),
-    attachmentName: document.getElementById("attachment-name"),
-    attachmentSize: document.getElementById("attachment-size"),
-    attachmentTitleInput: document.getElementById("attachment-title-input"),
-    btnUploadAttachment: document.getElementById("btn-upload-attachment"),
-    btnCancelAttachment: document.getElementById("btn-cancel-attachment"),
+function askConfirm({ title = "Xác nhận", message = "", confirmLabel = "Xác nhận", danger = true } = {}) {
+  return new Promise((resolve) => {
+    state.confirmResolve = resolve;
+    dom.confirmTitle.textContent = title;
+    dom.confirmMessage.textContent = message;
+    dom.btnConfirmOk.textContent = confirmLabel;
+    dom.btnConfirmOk.className = danger ? "btn btn-danger" : "btn btn-primary";
+    openModal("modal-confirm");
+  });
+}
 
-    // Omnibox Menu Options & Native File Inputs
-    menuOptDoc: document.getElementById("menu-opt-doc"),
-    menuOptImage: document.getElementById("menu-opt-image"),
-    menuOptCamera: document.getElementById("menu-opt-camera"),
-    menuOptMedia: document.getElementById("menu-opt-media"),
-    menuOptVoice: document.getElementById("menu-opt-voice"),
-    menuOptGpa: document.getElementById("menu-opt-gpa"),
-    menuInputDoc: document.getElementById("menu-input-doc"),
-    menuInputImage: document.getElementById("menu-input-image"),
-    menuInputMedia: document.getElementById("menu-input-media"),
-    smartphoneCameraInput: document.getElementById("smartphone-camera-input"),
+/* ==========================================================================
+   Sidebar & Responsive Navigation
+   ========================================================================== */
 
-    // Modal 1: Citation Preview
-    modalCitation: document.getElementById("modal-citation"),
-    citationDocTitle: document.getElementById("citation-modal-doc-title"),
-    citationLocation: document.getElementById("citation-modal-location"),
-    citationScore: document.getElementById("citation-modal-score"),
-    citationFilename: document.getElementById("citation-modal-filename"),
-    citationContent: document.getElementById("citation-modal-content"),
-    btnCloseCitation: document.getElementById("btn-close-citation"),
-    btnDismissCitation: document.getElementById("btn-dismiss-citation"),
-    btnCopyCitation: document.getElementById("btn-copy-citation"),
+function isMobileViewport() {
+  return window.innerWidth <= 960;
+}
 
-    // Modal 2: GPA & Scholarship Calculator
-    modalGpaCalc: document.getElementById("modal-gpa-calc"),
-    btnCloseGpaCalc: document.getElementById("btn-close-gpa-calc"),
-    btnDismissGpaCalc: document.getElementById("btn-dismiss-gpa-calc"),
-    inputCalcGpa: document.getElementById("input-calc-gpa"),
-    inputCalcDrl: document.getElementById("input-calc-drl"),
-    inputCalcCredits: document.getElementById("input-calc-credits"),
-    selectCalcYear: document.getElementById("select-calc-year"),
-    checkHasFail: document.getElementById("check-has-fail"),
-    inputScore10: document.getElementById("input-score-10"),
-    convertResultBadge: document.getElementById("convert-result-badge"),
-    scholarshipBadge: document.getElementById("scholarship-badge"),
-    scholarshipDetail: document.getElementById("scholarship-detail"),
-    scholarshipBox: document.getElementById("scholarship-result-box"),
-    warningBadge: document.getElementById("warning-badge"),
-    warningDetail: document.getElementById("warning-detail"),
-    warningBox: document.getElementById("warning-result-box"),
+function syncNavPills(immediate = true) {
+  const activeModeBtn = dom.modeTabs?.querySelector(".mode-tab-btn.is-active");
+  if (activeModeBtn) {
+    slidePill(dom.modeTabPill, activeModeBtn, immediate);
+  }
+  const activeSidebarBtn = dom.sidebarTabs?.querySelector(".sidebar-tab-btn.is-active");
+  if (activeSidebarBtn) {
+    slidePill(dom.sidebarTabPill, activeSidebarBtn, immediate);
+  }
+}
 
-    // Modal 3: Live Camera Scanner
-    modalCameraScanner: document.getElementById("modal-camera-scanner"),
-    btnCloseScanner: document.getElementById("btn-close-scanner"),
-    cameraStream: document.getElementById("camera-stream"),
-    cameraCanvas: document.getElementById("camera-canvas"),
-    scannerViewContainer: document.getElementById("scanner-view-container"),
-    scannerSnapshotView: document.getElementById("scanner-snapshot-view"),
-    scannerSnapshotImg: document.getElementById("scanner-snapshot-img"),
-    scannerDocTitle: document.getElementById("scanner-doc-title"),
-    btnSwitchCamera: document.getElementById("btn-switch-camera"),
-    btnCaptureScan: document.getElementById("btn-capture-scan"),
-    btnRetakeScan: document.getElementById("btn-retake-scan"),
-    btnConfirmUploadScan: document.getElementById("btn-confirm-upload-scan"),
+function openMobileSidebar() {
+  dom.appShell.classList.add("sidebar-open");
+  requestAnimationFrame(() => syncNavPills(true));
+}
 
-    // Modal 4: Rename Session
-    modalRenameSession: document.getElementById("modal-rename-session"),
-    btnCloseRename: document.getElementById("btn-close-rename"),
-    btnCancelRename: document.getElementById("btn-cancel-rename"),
-    btnConfirmRename: document.getElementById("btn-confirm-rename"),
-    inputSessionRename: document.getElementById("input-session-rename"),
+function closeMobileSidebar() {
+  dom.appShell.classList.remove("sidebar-open");
+}
 
-    // Modal 5: Regulation Documents Library
-    modalDocsLibrary: document.getElementById("modal-docs-library"),
-    btnCloseDocsModal: document.getElementById("btn-close-docs-modal"),
-    btnDismissDocsModal: document.getElementById("btn-dismiss-docs-modal"),
-    btnChooseFileModal: document.getElementById("btn-choose-file-modal"),
-    fileInput: document.getElementById("file-input"),
-    docTitleInput: document.getElementById("doc-title-input"),
-    btnUpload: document.getElementById("btn-upload"),
-    dropzoneText: document.getElementById("dropzone-text"),
-    documentsList: document.getElementById("documents-list"),
-    docCountBadge: document.getElementById("doc-count-badge"),
+function toggleSidebar() {
+  if (isMobileViewport()) {
+    if (dom.appShell.classList.contains("sidebar-open")) {
+      closeMobileSidebar();
+    } else {
+      openMobileSidebar();
+    }
+    return;
+  }
+  dom.appShell.classList.toggle("sidebar-collapsed");
+  setTimeout(() => syncNavPills(true), 260);
+}
 
-    // Toast Notifications
-    toastContainer: document.getElementById("toast-container"),
+/* ==========================================================================
+   Student Identity & Profile UI
+   ========================================================================== */
 
-    // New Modal 6: Confirm Delete History
-    modalConfirmDelete: document.getElementById("modal-confirm-delete"),
-    confirmDeleteSessionName: document.getElementById("confirm-delete-session-name"),
-    btnCancelDeleteHistory: document.getElementById("btn-cancel-delete-history"),
-    btnConfirmDeleteHistory: document.getElementById("btn-confirm-delete-history"),
+function loadSavedStudent() {
+  try {
+    const raw = localStorage.getItem(STORAGE_STUDENT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.student_id === "string" && parsed.student_id.trim()) {
+      return {
+        student_id: parsed.student_id.trim(),
+        full_name: (parsed.full_name || "").trim(),
+        faculty: (parsed.faculty || "Công nghệ Thông tin").trim(),
+      };
+    }
+  } catch {
+    // Ignore malformed local storage
+  }
+  return null;
+}
 
-    // New Modal 7: View Document Content
-    modalDocContent: document.getElementById("modal-doc-content"),
-    docContentModalTitle: document.getElementById("doc-content-modal-title"),
-    docContentModalMeta: document.getElementById("doc-content-modal-meta"),
-    docContentTextBox: document.getElementById("doc-content-text-box"),
-    btnCloseDocContent: document.getElementById("btn-close-doc-content"),
-    btnCloseDocContentFooter: document.getElementById("btn-close-doc-content-footer"),
+function saveStudentLocal(profile) {
+  state.student = profile;
+  try {
+    if (profile) {
+      localStorage.setItem(STORAGE_STUDENT_KEY, JSON.stringify(profile));
+    } else {
+      localStorage.removeItem(STORAGE_STUDENT_KEY);
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+  renderStudentProfile();
+}
 
-    // New Modal 8: Student Settings
-    modalStudentSettings: document.getElementById("modal-student-settings"),
-    btnCloseStudentSettings: document.getElementById("btn-close-student-settings"),
-    btnCloseSettingsFooter: document.getElementById("btn-close-settings-footer"),
-    inputStudentMssv: document.getElementById("input-student-mssv"),
-    btnSaveMssv: document.getElementById("btn-save-mssv"),
-    rangeTtsSpeed: document.getElementById("range-tts-speed"),
-    ttsSpeedLabel: document.getElementById("tts-speed-label"),
-    btnClearAllHistory: document.getElementById("btn-clear-all-history"),
+function renderStudentProfile() {
+  const s = state.student;
+  if (s && s.student_id) {
+    const displayName = s.full_name || `Sinh viên ${s.student_id}`;
+    dom.profileAvatar.textContent = getInitials(displayName, "SV");
+    dom.profileAvatar.classList.remove("is-guest");
+    dom.profileName.textContent = displayName;
+    dom.profileSub.textContent = `${s.student_id} · ${s.faculty || "NTU"}`;
+    dom.profileSub.classList.add("mono-num");
+    dom.btnStudentLogout.hidden = false;
+  } else {
+    dom.profileAvatar.textContent = "KV";
+    dom.profileAvatar.classList.add("is-guest");
+    dom.profileName.textContent = "Khách vãng lai";
+    dom.profileSub.textContent = "Chế độ khách · không lưu lịch sử";
+    dom.profileSub.classList.remove("mono-num");
+    dom.btnStudentLogout.hidden = true;
+  }
+}
 
-    // New Modal 9: Rename Doc
-    modalRenameDoc: document.getElementById("modal-rename-doc"),
-    btnCloseRenameDoc: document.getElementById("btn-close-rename-doc"),
-    btnCancelRenameDoc: document.getElementById("btn-cancel-rename-doc"),
-    btnConfirmRenameDoc: document.getElementById("btn-confirm-rename-doc"),
-    inputDocRename: document.getElementById("input-doc-rename"),
-
-    // Sidebar search & filter
-    btnSidebarSearch: document.getElementById("btn-sidebar-search"),
-    sidebarSearchBar: document.getElementById("sidebar-search-bar"),
-    inputSearchSessions: document.getElementById("input-search-sessions"),
-    btnFilterSessions: document.getElementById("btn-filter-sessions"),
-
-    // RAG mode dropdown
-    btnRagMode: document.getElementById("btn-rag-mode"),
-    ragModeDropdown: document.getElementById("rag-mode-dropdown"),
-  };
-
-  // Initialize Application
-  initApp();
-
-  function initApp() {
-    // 1. Initialize Academic Dark Theme (Default)
-    initTheme();
-
-    // 2. ALWAYS enter fresh Home Mode on load (centered Omnibox, greeting, suggestion pills)
-    startNewChatSession(false);
-
-    // 3. Setup All Event Listeners
-    setupEventListeners();
-
-    // 4. Check Backend Health
-    refreshHealthStatus();
-
-    // 5. Load Chat Sessions list into Sidebar (filtered by student_id if set)
-    loadSessionsList();
-
-    // 6. Preload Ingested Documents into Vector Catalog
-    loadDocuments();
-
-    // 7. Initialize GPA Calculator values
-    calculateGpaAndScholarship();
-    convertScore10();
-
-    // 8. Initialize student settings from localStorage
-    initStudentSettings();
+function openStudentLoginModal(noticeText = "", pendingAction = null) {
+  state.pendingPostLoginAction = pendingAction;
+  if (noticeText) {
+    dom.loginContextText.textContent = noticeText;
+    dom.loginContextNotice.hidden = false;
+  } else {
+    dom.loginContextNotice.hidden = true;
+    dom.loginContextText.textContent = "";
   }
 
-  // =========================================================================
-  // Theme Manager: Dark Slate (Default) / Light Mode
-  // =========================================================================
-  function initTheme() {
-    const savedTheme = localStorage.getItem("ntu_theme") || "dark";
-    applyTheme(savedTheme);
+  if (dom.studentLoginError) {
+    dom.studentLoginError.hidden = true;
+  }
+  if (dom.studentLoginErrorText) {
+    dom.studentLoginErrorText.textContent = "";
   }
 
-  function applyTheme(theme) {
-    document.documentElement.setAttribute("data-theme", theme);
-    localStorage.setItem("ntu_theme", theme);
-    if (elements.themeIcon) {
-      elements.themeIcon.textContent = theme === "dark" ? "🌙" : "☀️";
-    }
+  if (state.student) {
+    dom.inputStudentId.value = state.student.student_id || "";
+    dom.inputStudentName.value = state.student.full_name || "";
+    dom.inputStudentFaculty.value = state.student.faculty || "Công nghệ Thông tin";
+  } else {
+    dom.inputStudentId.value = "";
+    dom.inputStudentName.value = "";
+    dom.inputStudentFaculty.value = "Công nghệ Thông tin";
   }
 
-  // =========================================================================
-  // State & Session Management
-  // =========================================================================
-  function createFreshSessionId() {
-    return `ntu_session_${Math.random().toString(36).substring(2, 10)}_${Date.now().toString(36)}`;
+  if (dom.inputStudentPin) {
+    dom.inputStudentPin.value = "";
+    dom.inputStudentPin.type = "password";
   }
 
-  /**
-   * Reset workspace to the Ultra-Minimalist Gemini Home State:
-   * Centered Greeting ("Chúng ta nên bắt đầu từ đâu nhỉ?"), Omnibox in the middle,
-   * 4 suggestion pills below, empty chat messages area.
-   */
-  function startNewChatSession(showToastMsg = true) {
-    state.sessionId = createFreshSessionId();
-    localStorage.setItem("ntu_edubot_session_id", state.sessionId);
+  openModal("modal-login");
+  if (!state.student) {
+    requestAnimationFrame(() => dom.inputStudentId?.focus());
+  } else {
+    requestAnimationFrame(() => dom.inputStudentPin?.focus());
+  }
+}
 
-    // 1. Enter Home Mode (Center layout)
-    if (elements.mainChat) {
-      elements.mainChat.classList.add("home-mode");
-    }
+async function handleStudentLoginSubmit(event) {
+  event.preventDefault();
+  const studentId = dom.inputStudentId.value.trim();
+  const pin = (dom.inputStudentPin?.value || "").trim();
+  const fullName = dom.inputStudentName.value.trim();
+  const faculty = dom.inputStudentFaculty.value;
 
-    // 2. Clear Chat Messages
-    if (elements.chatMessages) {
-      elements.chatMessages.innerHTML = "";
-    }
-
-    // 3. Hide Topbar Word Export Button (only shown when conversation has messages)
-    if (elements.btnExportWordTopbar) {
-      elements.btnExportWordTopbar.style.display = "none";
-    }
-
-    // 4. Clear Omnibox input & cancel any pending attachment
-    if (elements.chatInput) {
-      elements.chatInput.value = "";
-      elements.chatInput.style.height = "auto";
-    }
-    clearAttachmentBar();
-
-    // 5. Highlight "Cuộc trò chuyện mới" in sidebar
-    if (elements.btnNewChat) {
-      elements.btnNewChat.classList.add("active-nav");
-    }
-    document.querySelectorAll(".session-item").forEach((el) => el.classList.remove("active"));
-
-    if (showToastMsg) {
-      showToast("Đã bắt đầu cuộc trò chuyện mới.", "info", 2000);
-    }
+  if (dom.studentLoginError) {
+    dom.studentLoginError.hidden = true;
   }
 
-  // =========================================================================
-  // Toast Notifications
-  // =========================================================================
-  function showToast(message, type = "info", duration = 3500) {
-    if (!elements.toastContainer) return;
-
-    const toast = document.createElement("div");
-    toast.className = `toast ${type}`;
-    toast.textContent = message;
-
-    elements.toastContainer.appendChild(toast);
-
-    setTimeout(() => {
-      toast.style.opacity = "0";
-      toast.style.transform = "translateX(100%)";
-      toast.style.transition = "all 0.25s ease";
-      setTimeout(() => toast.remove(), 250);
-    }, duration);
+  if (!studentId) {
+    const msg = "Vui lòng nhập Mã số sinh viên (MSSV).";
+    if (dom.studentLoginError && dom.studentLoginErrorText) {
+      dom.studentLoginErrorText.textContent = msg;
+      dom.studentLoginError.hidden = false;
+    } else {
+      showToast(msg, "warning");
+    }
+    dom.inputStudentId.focus();
+    return;
   }
 
-  // =========================================================================
-  // Event Listeners Setup
-  // =========================================================================
-  function setupEventListeners() {
-    // 1. Sidebar Toggle (Desktop & Mobile)
-    const toggleSidebar = () => {
-      if (!elements.sidebar) return;
-      if (window.innerWidth <= 768) {
-        elements.sidebar.classList.toggle("open");
-      } else {
-        elements.sidebar.classList.toggle("collapsed");
-      }
+  if (!pin) {
+    const msg = "Vui lòng nhập Mã PIN sinh viên (mặc định demo: 123456).";
+    if (dom.studentLoginError && dom.studentLoginErrorText) {
+      dom.studentLoginErrorText.textContent = msg;
+      dom.studentLoginError.hidden = false;
+    } else {
+      showToast(msg, "warning");
+    }
+    dom.inputStudentPin?.focus();
+    return;
+  }
+
+  dom.btnSubmitLogin.disabled = true;
+  dom.btnSubmitLogin.textContent = "Đang xác thực...";
+  try {
+    const res = await api.studentAuthLogin({
+      student_id: studentId,
+      pin,
+      full_name: fullName || null,
+      faculty: faculty || null,
+    });
+    const stu = res?.student || {
+      student_id: studentId,
+      full_name: fullName || `Sinh viên ${studentId}`,
+      faculty: faculty || "Công nghệ Thông tin",
     };
-    if (elements.btnToggleSidebar) elements.btnToggleSidebar.addEventListener("click", toggleSidebar);
-    if (elements.btnToggleSidebarMobile) elements.btnToggleSidebarMobile.addEventListener("click", toggleSidebar);
-
-    // Close sidebar when clicking outside on mobile
-    document.addEventListener("click", (e) => {
-      if (
-        elements.sidebar &&
-        elements.sidebar.classList.contains("open") &&
-        !elements.sidebar.contains(e.target) &&
-        elements.btnToggleSidebarMobile &&
-        !elements.btnToggleSidebarMobile.contains(e.target) &&
-        elements.btnToggleSidebar &&
-        !elements.btnToggleSidebar.contains(e.target)
-      ) {
-        elements.sidebar.classList.remove("open");
-      }
+    saveStudentLocal({
+      student_id: stu.student_id,
+      full_name: stu.full_name,
+      faculty: stu.faculty,
     });
 
-    // 2. New Chat Button
-    if (elements.btnNewChat) {
-      elements.btnNewChat.addEventListener("click", () => {
-        startNewChatSession(true);
-      });
+    if (dom.inputStudentPin) {
+      dom.inputStudentPin.value = "";
+      dom.inputStudentPin.type = "password";
     }
 
-    // 3. Open Documents Library Modal
-    if (elements.btnOpenDocsModal) {
-      elements.btnOpenDocsModal.addEventListener("click", openDocsLibraryModal);
+    if (state.sessionId.startsWith("temp_")) {
+      state.sessionId = createSessionId(true);
+      state.sessionPersisted = false;
     }
 
-    // 4. Open GPA Calculator Modal
-    if (elements.btnSidebarGpaCalc) {
-      elements.btnSidebarGpaCalc.addEventListener("click", openGpaCalcModal);
+    const pendingAction = state.pendingPostLoginAction;
+    state.pendingPostLoginAction = null;
+    closeModal("modal-login");
+
+    await loadSidebarSessions();
+
+    if (pendingAction === "upload") {
+      showToast(`Đã đăng nhập ${stu.student_id}. Bạn hãy chọn lại tệp để đính kèm.`, "success");
+    } else if (pendingAction === "camera") {
+      showToast(`Đã đăng nhập ${stu.student_id}. Bạn hãy chọn lại ảnh để quét OCR.`, "success");
+    } else if (pendingAction === "export-json") {
+      showToast(`Đã đăng nhập ${stu.student_id}. Đang xuất sao lưu JSON...`, "success");
+      await handleExportJson();
+    } else {
+      showToast(`Xin chào ${stu.full_name || stu.student_id}! Phiên đăng nhập an toàn đã sẵn sàng.`, "success");
     }
-
-    // 5. Topbar Word Export Button
-    if (elements.btnExportWordTopbar) {
-      elements.btnExportWordTopbar.addEventListener("click", () => {
-        exportWordForSession(state.sessionId);
-      });
+  } catch (err) {
+    const errMsg = err?.message || "Đăng nhập sinh viên thất bại.";
+    if (dom.studentLoginError && dom.studentLoginErrorText) {
+      dom.studentLoginErrorText.textContent = errMsg;
+      dom.studentLoginError.hidden = false;
+    } else {
+      showToast(errMsg, "error");
     }
-
-    // 6. TopK Selector
-    if (elements.selectTopK) {
-      elements.selectTopK.addEventListener("change", (e) => {
-        state.topK = Number(e.target.value);
-      });
-    }
-
-    // 7. Auto-TTS Toggle
-    if (elements.btnToggleTTS) {
-      elements.btnToggleTTS.addEventListener("click", () => {
-        state.autoTTS = !state.autoTTS;
-        if (elements.ttsIcon) {
-          elements.ttsIcon.textContent = state.autoTTS ? "🔊" : "🔇";
-        }
-        showToast(state.autoTTS ? "Đã bật tự động đọc câu trả lời." : "Đã tắt tự động đọc.", "info", 2000);
-        if (!state.autoTTS && window.VoiceManager) {
-          window.VoiceManager.stopSpeaking();
-        }
-      });
-    }
-
-    // 8. Theme Toggle Listener
-    if (elements.btnToggleTheme) {
-      elements.btnToggleTheme.addEventListener("click", () => {
-        const active = document.documentElement.getAttribute("data-theme") || "dark";
-        const nextTheme = active === "dark" ? "light" : "dark";
-        applyTheme(nextTheme);
-        showToast(nextTheme === "dark" ? "Đã chuyển sang Giao diện Tối." : "Đã chuyển sang Giao diện Sáng.", "info", 2000);
-      });
-    }
-
-    // 9. Auto-resizing Chat Textarea
-    if (elements.chatInput) {
-      elements.chatInput.addEventListener("input", function () {
-        this.style.height = "auto";
-        this.style.height = `${Math.min(this.scrollHeight, 180)}px`;
-      });
-
-      // Submit on Enter (Shift+Enter for newline)
-      elements.chatInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-          e.preventDefault();
-          handleSendMessage();
-        }
-      });
-    }
-
-    // 10. Form Submit
-    if (elements.chatForm) {
-      elements.chatForm.addEventListener("submit", (e) => {
-        e.preventDefault();
-        handleSendMessage();
-      });
-    }
-
-    // 11. Home Suggestion Pills (4 Ultra-clean Pills)
-    document.querySelectorAll(".gemini-pill").forEach((pill) => {
-      pill.addEventListener("click", () => {
-        const promptText = pill.getAttribute("data-prompt");
-        if (promptText && elements.chatInput) {
-          elements.chatInput.value = promptText;
-          handleSendMessage();
-        }
-      });
-    });
-
-    // 12. Omnibox Plus Button & Multimodal Upload Popover Menu
-    setupGeminiOmniboxMenuEvents();
-
-    // 13. Attachment Preview Bar Events
-    setupAttachmentBarEvents();
-
-    // 14. Mic / Voice Input Button
-    if (elements.btnMic && window.VoiceManager) {
-      elements.btnMic.addEventListener("click", () => {
-        window.VoiceManager.toggleRecording(
-          (recognizedText) => {
-            if (elements.chatInput) {
-              elements.chatInput.value = recognizedText;
-              handleSendMessage();
-            }
-          },
-          (isRecording) => {
-            if (isRecording) {
-              elements.btnMic.classList.add("recording");
-              showToast("Đang lắng nghe... Nói câu hỏi quy chế của bạn.", "info", 3000);
-            } else {
-              elements.btnMic.classList.remove("recording");
-            }
-          }
-        );
-      });
-    }
-
-    // 15. Setup Modals Events
-    setupCitationModalEvents();
-    setupGpaCalculatorEvents();
-    setupCameraScannerEvents();
-    setupRenameSessionModalEvents();
-    setupDocsLibraryModalEvents();
-    setupConfirmDeleteModalEvents();
-    setupDocContentModalEvents();
-    setupStudentSettingsModalEvents();
-    setupDocRenameModalEvents();
-
-    // 16. Sidebar Search Icon
-    if (elements.btnSidebarSearch) {
-      elements.btnSidebarSearch.addEventListener("click", (e) => {
-        e.stopPropagation();
-        if (elements.sidebar && elements.sidebar.classList.contains("collapsed")) {
-          elements.sidebar.classList.remove("collapsed");
-        }
-        const bar = elements.sidebarSearchBar;
-        if (bar) {
-          bar.style.display = "block";
-          if (elements.inputSearchSessions) {
-            setTimeout(() => elements.inputSearchSessions.focus(), 60);
-          }
-        }
-      });
-    }
-
-    // 17. Sidebar Search Input - Real-time filter
-    if (elements.inputSearchSessions) {
-      elements.inputSearchSessions.addEventListener("input", (e) => {
-        state.searchQuery = e.target.value.trim().toLowerCase();
-        renderSessionsFromState();
-      });
-    }
-
-    // 18. Filter Sessions (Tất cả / Chỉ ghim)
-    if (elements.btnFilterSessions) {
-      elements.btnFilterSessions.addEventListener("click", (e) => {
-        e.stopPropagation();
-        state.filterMode = state.filterMode === "all" ? "pinned" : "all";
-        elements.btnFilterSessions.innerHTML = state.filterMode === "pinned"
-          ? `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="17" x2="12" y2="22"></line><path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path></svg>`
-          : `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>`;
-        elements.btnFilterSessions.title = state.filterMode === "pinned"
-          ? "Đang lọc: Chỉ ghim - Bấm để xem tất cả"
-          : "Lọc: Tất cả / Chỉ ghim";
-        showToast(
-          state.filterMode === "pinned" ? "Đang hiện các hội thoại đã ghim." : "Hiện tất cả hội thoại.",
-          "info",
-          1800
-        );
-        renderSessionsFromState();
-      });
-    }
-
-    // 19. Sidebar Settings Gear → Open Student Settings Modal
-    if (elements.btnSidebarSettings) {
-      elements.btnSidebarSettings.addEventListener("click", () => {
-        openStudentSettingsModal();
-      });
-    }
-
-    // 20. RAG Mode Badge Button → Open/close dropdown
-    if (elements.btnRagMode && elements.ragModeDropdown) {
-      elements.btnRagMode.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const isOpen = elements.ragModeDropdown.style.display === "block";
-        elements.ragModeDropdown.style.display = isOpen ? "none" : "block";
-      });
-
-      // Close on outside click
-      document.addEventListener("click", (e) => {
-        if (
-          elements.ragModeDropdown &&
-          elements.ragModeDropdown.style.display === "block" &&
-          !elements.ragModeDropdown.contains(e.target) &&
-          !elements.btnRagMode.contains(e.target)
-        ) {
-          elements.ragModeDropdown.style.display = "none";
-        }
-      });
-
-      // RAG mode items
-      elements.ragModeDropdown.querySelectorAll(".rag-mode-item").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const mode = btn.getAttribute("data-mode");
-          state.ragMode = mode;
-          elements.ragModeDropdown.querySelectorAll(".rag-mode-item").forEach((b) => b.classList.remove("active-mode"));
-          btn.classList.add("active-mode");
-          elements.ragModeDropdown.style.display = "none";
-          const modeLabel = mode === "fast" ? "⚡ Trả lời nhanh" : "📖 Phân tích chi tiết";
-          if (elements.btnRagMode) {
-            elements.btnRagMode.innerHTML = `${modeLabel} <span>⌄</span>`;
-          }
-          showToast(
-            mode === "fast"
-              ? "Chế độ: Trả lời nhanh súc tích đã bật."
-              : "Chế độ: Phân tích chi tiết kèm điều khoản đã bật.",
-            "info",
-            2000
-          );
-        });
-      });
-    }
-
-    // 16. Global Keyboard Shortcuts
-    document.addEventListener("keydown", (e) => {
-      // Alt+C: Toggle GPA Calculator Modal
-      if (e.altKey && (e.key === "c" || e.key === "C")) {
-        e.preventDefault();
-        if (elements.modalGpaCalc && elements.modalGpaCalc.style.display === "flex") {
-          closeGpaCalcModal();
-        } else {
-          openGpaCalcModal();
-        }
-      }
-      // Esc: Close any popovers or modals
-      if (e.key === "Escape") {
-        closeGeminiUploadMenu();
-        if (elements.ragModeDropdown) elements.ragModeDropdown.style.display = "none";
-      }
-    });
-  } // end setupEventListeners
-
-  // =========================================================================
-  // Gemini Omnibox: Plus Button & Popover Menu Events
-  // =========================================================================
-
-  function setupGeminiOmniboxMenuEvents() {
-    if (!elements.btnPlusMenu || !elements.geminiUploadMenu) return;
-
-    elements.btnPlusMenu.addEventListener("click", (e) => {
-      e.stopPropagation();
-      const isOpen = elements.geminiUploadMenu.style.display === "block";
-      if (isOpen) {
-        closeGeminiUploadMenu();
-      } else {
-        openGeminiUploadMenu();
-      }
-    });
-
-    document.addEventListener("click", (e) => {
-      if (
-        elements.geminiUploadMenu &&
-        elements.geminiUploadMenu.style.display === "block" &&
-        !elements.geminiUploadMenu.contains(e.target) &&
-        !elements.btnPlusMenu.contains(e.target)
-      ) {
-        closeGeminiUploadMenu();
-      }
-    });
-
-    // 1. Document (.pdf, .txt)
-    if (elements.menuOptDoc && elements.menuInputDoc) {
-      elements.menuOptDoc.addEventListener("click", () => {
-        closeGeminiUploadMenu();
-        elements.menuInputDoc.click();
-      });
-      elements.menuInputDoc.addEventListener("change", (e) => {
-        if (e.target.files && e.target.files[0]) {
-          handleFileAttachmentSelected(e.target.files[0], "doc");
-        }
-      });
-    }
-
-    // 2. Image / Scan OCR (.png, .jpg, .webp)
-    if (elements.menuOptImage && elements.menuInputImage) {
-      elements.menuOptImage.addEventListener("click", () => {
-        closeGeminiUploadMenu();
-        elements.menuInputImage.click();
-      });
-      elements.menuInputImage.addEventListener("change", (e) => {
-        if (e.target.files && e.target.files[0]) {
-          handleFileAttachmentSelected(e.target.files[0], "image");
-        }
-      });
-    }
-
-    // 3. Live Camera Scan
-    if (elements.menuOptCamera) {
-      elements.menuOptCamera.addEventListener("click", () => {
-        closeGeminiUploadMenu();
-        openCameraScannerModal();
-      });
-    }
-
-    // 4. Video / Audio Lecture (.mp4, .webm, .mp3, .wav)
-    if (elements.menuOptMedia && elements.menuInputMedia) {
-      elements.menuOptMedia.addEventListener("click", () => {
-        closeGeminiUploadMenu();
-        elements.menuInputMedia.click();
-      });
-      elements.menuInputMedia.addEventListener("change", (e) => {
-        if (e.target.files && e.target.files[0]) {
-          handleFileAttachmentSelected(e.target.files[0], "media");
-        }
-      });
-    }
-
-    // 5. Voice Dictation Mode
-    if (elements.menuOptVoice) {
-      elements.menuOptVoice.addEventListener("click", () => {
-        closeGeminiUploadMenu();
-        if (window.VoiceManager) {
-          window.VoiceManager.toggleRecording(
-            (recognizedText) => {
-              if (elements.chatInput) {
-                elements.chatInput.value = recognizedText;
-                handleSendMessage();
-              }
-            },
-            (isRecording) => {
-              if (isRecording) {
-                elements.btnMic?.classList.add("recording");
-                showToast("Đang lắng nghe... Nói nội dung quy chế cần tra cứu.", "info", 3500);
-              } else {
-                elements.btnMic?.classList.remove("recording");
-              }
-            }
-          );
-        } else {
-          showToast("Trình duyệt không hỗ trợ Web Speech API.", "error");
-        }
-      });
-    }
-
-    // 6. GPA Calculator
-    if (elements.menuOptGpa) {
-      elements.menuOptGpa.addEventListener("click", () => {
-        closeGeminiUploadMenu();
-        openGpaCalcModal();
-      });
-    }
+    dom.inputStudentPin?.focus();
+  } finally {
+    dom.btnSubmitLogin.disabled = false;
+    dom.btnSubmitLogin.textContent = "Đăng nhập Sinh viên";
   }
+}
 
-  function openGeminiUploadMenu() {
-    if (!elements.geminiUploadMenu || !elements.btnPlusMenu) return;
-    elements.geminiUploadMenu.style.display = "block";
-    elements.btnPlusMenu.classList.add("open");
-    elements.btnPlusMenu.setAttribute("aria-expanded", "true");
+async function handleStudentLogout() {
+  try {
+    await api.studentAuthLogout();
+  } catch {
+    api.clearStudentToken();
   }
+  saveStudentLocal(null);
+  state.sessions = [];
+  state.activeDocs = [];
+  renderActiveDocsBar();
+  startNewSession({ silent: true });
+  renderSessionList();
+  showToast("Đã đăng xuất và chuyển sang chế độ khách.", "info");
+}
 
-  function closeGeminiUploadMenu() {
-    if (!elements.geminiUploadMenu || !elements.btnPlusMenu) return;
-    elements.geminiUploadMenu.style.display = "none";
-    elements.btnPlusMenu.classList.remove("open");
-    elements.btnPlusMenu.setAttribute("aria-expanded", "false");
+function handleStudentAuthExpired(err, fallbackMsg = "") {
+  if (err && err.status === 401 && state.student) {
+    api.clearStudentToken();
+    saveStudentLocal(null);
+    state.sessions = [];
+    renderSessionList();
+    openStudentLoginModal("Phiên đăng nhập sinh viên đã hết hạn. Vui lòng đăng nhập lại bằng MSSV và PIN.");
+    return true;
   }
-
-  // =========================================================================
-  // Attachment Preview Bar Handling
-  // =========================================================================
-  function setupAttachmentBarEvents() {
-    if (elements.btnCancelAttachment) {
-      elements.btnCancelAttachment.addEventListener("click", clearAttachmentBar);
-    }
-    if (elements.btnUploadAttachment) {
-      elements.btnUploadAttachment.addEventListener("click", handleUploadAttachmentToVectorDB);
-    }
+  if (fallbackMsg) {
+    showToast(err?.message || fallbackMsg, "error");
   }
+  return false;
+}
 
-  function handleFileAttachmentSelected(file, type = "doc") {
-    state.selectedAttachmentFile = file;
+/* ==========================================================================
+   Search Mode & Empty State
+   ========================================================================== */
 
-    let icon = "📎";
-    if (type === "doc") {
-      icon = file.name.endsWith(".pdf") ? "📄" : "📝";
-    } else if (type === "image") {
-      icon = "🖼️";
-    } else if (type === "media") {
-      icon = file.name.match(/\.(mp4|webm)$/i) ? "🎬" : "🎵";
-    }
+function renderEmptyState() {
+  const cfg = MODE_CONFIG[state.searchMode] || MODE_CONFIG.rules;
+  dom.emptyGreeting.textContent = cfg.greeting;
+  dom.emptyModeDesc.textContent = cfg.desc;
+  dom.chatInput.placeholder = cfg.placeholder;
 
-    if (elements.attachmentIcon) elements.attachmentIcon.textContent = icon;
-    if (elements.attachmentName) elements.attachmentName.textContent = file.name;
+  dom.suggestionGrid.innerHTML = "";
+  const cards = [];
 
-    const sizeKb = (file.size / 1024);
-    const sizeStr = sizeKb > 1024 ? `${(sizeKb / 1024).toFixed(2)} MB` : `${sizeKb.toFixed(1)} KB`;
-    if (elements.attachmentSize) elements.attachmentSize.textContent = sizeStr;
-
-    if (elements.attachmentTitleInput) {
-      const baseName = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-      elements.attachmentTitleInput.value = baseName;
-    }
-
-    if (elements.chatAttachmentBar) {
-      elements.chatAttachmentBar.style.display = "flex";
-    }
-
-    showToast(`Đã đính kèm "${file.name}". Bấm 'Nạp ngay' để lập chỉ mục.`, "info", 3500);
-  }
-
-  function clearAttachmentBar() {
-    state.selectedAttachmentFile = null;
-    if (elements.chatAttachmentBar) {
-      elements.chatAttachmentBar.style.display = "none";
-    }
-    if (elements.attachmentTitleInput) {
-      elements.attachmentTitleInput.value = "";
-    }
-    if (elements.menuInputDoc) elements.menuInputDoc.value = "";
-    if (elements.menuInputImage) elements.menuInputImage.value = "";
-    if (elements.menuInputMedia) elements.menuInputMedia.value = "";
-  }
-
-  async function handleUploadAttachmentToVectorDB() {
-    if (!state.selectedAttachmentFile) {
-      showToast("Vui lòng chọn tệp đính kèm.", "info");
-      return;
-    }
-
-    const file = state.selectedAttachmentFile;
-    const title = elements.attachmentTitleInput ? elements.attachmentTitleInput.value.trim() : "";
-    const uploadBtn = elements.btnUploadAttachment;
-
-    uploadBtn.disabled = true;
-    uploadBtn.innerHTML = `<span>⏳ Đang xử lý...</span>`;
-
-    try {
-      showToast(`Đang phân tích và nạp tệp "${file.name}" vào cơ sở tri thức...`, "info", 8000);
-      const res = await window.ApiService.uploadDocument(file, title, state.studentId);
-      showToast(`Nạp thành công! Đã trích xuất ${res.total_chunks || 0} đoạn quy chế.`, "success", 4500);
-
-      clearAttachmentBar();
-      await loadDocuments();
-    } catch (err) {
-      showToast(`Lỗi khi nạp tệp: ${err.message}`, "error", 6000);
-    } finally {
-      if (uploadBtn) {
-        uploadBtn.disabled = false;
-        uploadBtn.innerHTML = `<span>🚀 Nạp ngay</span>`;
-      }
-    }
-  }
-
-  // =========================================================================
-  // Chat Sessions History (Sidebar: Single-Line Titles Only)
-  // =========================================================================
-  async function loadSessionsList() {
-    if (!elements.chatSessionsList) return;
-
-    try {
-      const data = await window.ApiService.getSessions(50, state.studentId);
-      const sessions = data.sessions || [];
-      state.allSessionsList = sessions;
-      state.sessionsList = sessions;
-      renderSessionsFromState();
-    } catch (err) {
-      console.warn("Could not load sessions list:", err);
-    }
-  }
-
-  function renderSessionsFromState() {
-    let sessions = [...(state.allSessionsList || [])];
-
-    // Real-time filter by search query
-    if (state.searchQuery && state.searchQuery.trim()) {
-      const q = state.searchQuery.trim().toLowerCase();
-      sessions = sessions.filter((s) => (s.title || "").toLowerCase().includes(q));
-    }
-
-    // Filter by pinned mode
-    if (state.filterMode === "pinned") {
-      sessions = sessions.filter((s) => s.is_pinned);
-    }
-
-    const pinnedSessions = sessions.filter((s) => s.is_pinned);
-    const recentSessions = sessions.filter((s) => !s.is_pinned);
-
-    // 1. Render Pinned Group
-    if (elements.sessionsPinnedGroup && elements.sessionsPinnedList) {
-      if (pinnedSessions.length > 0) {
-        elements.sessionsPinnedGroup.style.display = "block";
-        elements.sessionsPinnedList.innerHTML = "";
-        pinnedSessions.forEach((s) => {
-          elements.sessionsPinnedList.appendChild(createSessionItemElement(s));
-        });
-      } else {
-        elements.sessionsPinnedGroup.style.display = "none";
-        elements.sessionsPinnedList.innerHTML = "";
-      }
-    }
-
-    // 2. Render Recent Group
-    if (elements.sessionsRecentGroup && elements.sessionsRecentList) {
-      elements.sessionsRecentList.innerHTML = "";
-      if (recentSessions.length > 0) {
-        recentSessions.forEach((s) => {
-          elements.sessionsRecentList.appendChild(createSessionItemElement(s));
-        });
-      } else if (pinnedSessions.length === 0) {
-        const hintText = state.searchQuery
-          ? "Không tìm thấy cuộc trò chuyện phù hợp"
-          : (state.filterMode === "pinned" ? "Chưa có cuộc trò chuyện nào được ghim" : "Chưa có lịch sử cuộc trò chuyện");
-        elements.sessionsRecentList.innerHTML = `<div class="empty-sessions-hint">${hintText}</div>`;
-      }
-    }
-  }
-
-  function createSessionItemElement(session) {
-    const item = document.createElement("div");
-    item.className = `session-item ${session.session_id === state.sessionId ? "active" : ""}`;
-    item.setAttribute("data-session-id", session.session_id);
-
-    const titleText = session.title || "Cuộc trò chuyện mới";
-
-    // ULTRA-MINIMALIST SINGLE LINE (No subtext, no timestamps, no bubble icons)
-    item.innerHTML = `
-      <span class="session-title" title="${escapeHtml(titleText)}">${escapeHtml(titleText)}</span>
-      <div class="session-actions">
-        <button type="button" class="btn-session-action btn-pin-session ${session.is_pinned ? 'is-pinned' : ''}" title="${session.is_pinned ? 'Bỏ ghim' : 'Ghim lên đầu'}">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="12" y1="17" x2="12" y2="22"></line>
-            <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z"></path>
-          </svg>
-        </button>
-        <button type="button" class="btn-session-action btn-rename-session" title="Đổi tên cuộc trò chuyện">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 20h9"></path>
-            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-          </svg>
-        </button>
-        <button type="button" class="btn-session-action btn-word-session" title="Xuất file Word (.doc)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-            <polyline points="14 2 14 8 20 8"></polyline>
-            <line x1="16" y1="13" x2="8" y2="13"></line>
-            <line x1="16" y1="17" x2="8" y2="17"></line>
-          </svg>
-        </button>
-        <button type="button" class="btn-session-action btn-delete-session" title="Xóa cuộc trò chuyện này">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="3 6 5 6 21 6"></polyline>
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-            <line x1="10" y1="11" x2="10" y2="17"></line>
-            <line x1="14" y1="11" x2="14" y2="17"></line>
-          </svg>
-        </button>
-      </div>
+  for (const item of cfg.suggestions) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "suggestion-card";
+    btn.dataset.prompt = item.prompt;
+    btn.innerHTML = `
+      ${SUGGESTION_ICONS[item.icon] || SUGGESTION_ICONS.book}
+      <span class="suggestion-text-wrap">
+        <span class="suggestion-title">${escapeHtml(item.title)}</span>
+        <span class="suggestion-hint">${escapeHtml(item.hint)}</span>
+      </span>
     `;
-
-    // Click item to switch conversation
-    item.addEventListener("click", () => {
-      switchSession(session.session_id);
-    });
-
-    // Action: Pin / Unpin
-    const btnPin = item.querySelector(".btn-pin-session");
-    btnPin.addEventListener("click", (e) => {
-      e.stopPropagation();
-      togglePinSession(session.session_id, !session.is_pinned);
-    });
-
-    // Action: Rename
-    const btnRename = item.querySelector(".btn-rename-session");
-    btnRename.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openRenameModal(session.session_id, session.title);
-    });
-
-    // Action: Word Export
-    const btnWord = item.querySelector(".btn-word-session");
-    btnWord.addEventListener("click", (e) => {
-      e.stopPropagation();
-      exportWordForSession(session.session_id);
-    });
-
-    // Action: Delete
-    const btnDelete = item.querySelector(".btn-delete-session");
-    btnDelete.addEventListener("click", (e) => {
-      e.stopPropagation();
-      deleteSession(session.session_id);
-    });
-
-    return item;
+    dom.suggestionGrid.appendChild(btn);
+    cards.push(btn);
   }
 
-  async function switchSession(targetSessionId) {
-    state.sessionId = targetSessionId;
-    localStorage.setItem("ntu_edubot_session_id", targetSessionId);
+  if (!dom.emptyState.hidden) {
+    staggerReveal(cards);
+  }
+}
 
-    // Update active highlight in sidebar
-    if (elements.btnNewChat) {
-      elements.btnNewChat.classList.remove("active-nav");
-    }
-    document.querySelectorAll(".session-item").forEach((el) => {
-      if (el.getAttribute("data-session-id") === targetSessionId) {
-        el.classList.add("active");
-      } else {
-        el.classList.remove("active");
-      }
+function setSearchMode(nextMode, animate = true) {
+  if (!MODE_CONFIG[nextMode]) return;
+  state.searchMode = nextMode;
+
+  dom.modeTabs.querySelectorAll(".mode-tab-btn").forEach((btn) => {
+    const active = btn.dataset.mode === nextMode;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const targetBtn = dom.modeTabs.querySelector(`.mode-tab-btn[data-mode="${nextMode}"]`);
+  if (targetBtn) {
+    slidePill(dom.modeTabPill, targetBtn, !animate);
+  }
+
+  renderEmptyState();
+}
+
+function updateSessionTitle(nextTitle) {
+  const clean = (nextTitle || "Cuộc trò chuyện mới").trim();
+  state.sessionTitle = clean;
+  swapTitle(dom.chatSessionTitle, clean);
+}
+
+/* ==========================================================================
+   Sidebar Sessions CRUD (Active / Trash)
+   ========================================================================== */
+
+function setSidebarTab(nextStatus, animate = true) {
+  state.sidebarStatus = nextStatus === "trash" ? "trash" : "active";
+  dom.sidebarTabs.querySelectorAll(".sidebar-tab-btn").forEach((btn) => {
+    const active = btn.dataset.status === state.sidebarStatus;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const targetBtn = dom.sidebarTabs.querySelector(`.sidebar-tab-btn[data-status="${state.sidebarStatus}"]`);
+  if (targetBtn) {
+    slidePill(dom.sidebarTabPill, targetBtn, !animate);
+  }
+
+  dom.trashActionsBar.hidden = state.sidebarStatus !== "trash";
+  loadSidebarSessions();
+}
+
+async function loadSidebarSessions() {
+  if (!state.student) {
+    state.sessions = [];
+    renderSessionList();
+    return;
+  }
+
+  dom.sessionList.innerHTML = `
+    <div style="padding:10px 8px; display:flex; flex-direction:column; gap:8px;">
+      <div class="skeleton-line" style="width:82%;"></div>
+      <div class="skeleton-line" style="width:68%;"></div>
+      <div class="skeleton-line" style="width:74%;"></div>
+    </div>
+  `;
+
+  try {
+    const data = await api.listSessions({
+      student_id: state.student.student_id,
+      status: state.sidebarStatus,
+      limit: 50,
     });
-
-    // Clear current chat display
-    if (elements.chatMessages) {
-      elements.chatMessages.innerHTML = "";
-    }
-
-    try {
-      const history = await window.ApiService.getChatHistory(targetSessionId);
-      if (history && history.messages && history.messages.length > 0) {
-        // Exit Home Mode -> Active Chat Mode
-        if (elements.mainChat) {
-          elements.mainChat.classList.remove("home-mode");
-        }
-
-        // Show Word Export Button in Topbar
-        if (elements.btnExportWordTopbar) {
-          elements.btnExportWordTopbar.style.display = "inline-flex";
-        }
-
-        history.messages.forEach((msg) => {
-          renderMessageBubble(msg.role, msg.content, msg.sources);
-        });
-        scrollToBottom();
-      } else {
-        // Empty session -> Return to Home Mode
-        if (elements.mainChat) {
-          elements.mainChat.classList.add("home-mode");
-        }
-        if (elements.btnExportWordTopbar) {
-          elements.btnExportWordTopbar.style.display = "none";
-        }
-      }
-    } catch (e) {
-      console.warn("Could not switch to session:", e);
-      showToast("Không thể tải tin nhắn của phiên này.", "error");
+    state.sessions = Array.isArray(data?.sessions) ? data.sessions : [];
+    renderSessionList();
+  } catch (err) {
+    state.sessions = [];
+    if (!handleStudentAuthExpired(err)) {
+      dom.sessionList.innerHTML = `<div class="session-empty">Không tải được lịch sử: ${escapeHtml(err.message)}</div>`;
     }
   }
+}
 
-  async function togglePinSession(sessionId, newPinnedState) {
-    try {
-      await window.ApiService.updateSession(sessionId, { is_pinned: newPinnedState });
-      showToast(newPinnedState ? "Đã ghim cuộc trò chuyện lên đầu." : "Đã bỏ ghim cuộc trò chuyện.", "success", 2000);
-      await loadSessionsList();
-    } catch (err) {
-      showToast(`Không thể thay đổi ghim: ${err.message}`, "error");
-    }
+function renderSessionList() {
+  dom.sessionList.innerHTML = "";
+
+  if (!state.student) {
+    const msg =
+      state.sidebarStatus === "trash"
+        ? "Chế độ khách không lưu thùng rác."
+        : "Đăng nhập MSSV ở góc dưới để lưu và xem lại lịch sử tư vấn.";
+    dom.sessionList.innerHTML = `<div class="session-empty">${escapeHtml(msg)}</div>`;
+    return;
   }
 
-  function exportWordForSession(sessionId) {
-    try {
-      showToast("Đang kết xuất và tải về file Word (.doc)...", "info", 3000);
-      window.ApiService.exportSessionWord(sessionId);
-    } catch (err) {
-      showToast(`Lỗi xuất file Word: ${err.message}`, "error");
-    }
+  if (!state.sessions.length) {
+    const msg =
+      state.sidebarStatus === "trash"
+        ? "Thùng rác đang trống."
+        : "Chưa có phiên hội thoại nào. Hãy đặt câu hỏi đầu tiên!";
+    dom.sessionList.innerHTML = `<div class="session-empty">${escapeHtml(msg)}</div>`;
+    return;
   }
 
-  function deleteSession(sessionId) {
-    const s = (state.allSessionsList || []).find((item) => item.session_id === sessionId);
-    const title = s ? s.title : "Cuộc trò chuyện này";
-    openConfirmDeleteModal(sessionId, title);
-  }
-
-  // =========================================================================
-  // Chat Message Sending & Streaming Execution
-  // =========================================================================
-  async function handleSendMessage() {
-    if (state.isProcessing) return;
-
-    const question = elements.chatInput.value.trim();
-    if (!question) return;
-
-    state.currentQuestion = question;
-
-    // Reset input box height
-    elements.chatInput.value = "";
-    elements.chatInput.style.height = "auto";
-
-    // 1. Transition immediately from Home Mode to Active Chat Mode!
-    if (elements.mainChat) {
-      elements.mainChat.classList.remove("home-mode");
-    }
-
-    // 2. Render User message bubble
-    renderMessageBubble("user", question);
-    scrollToBottom();
-
-    // 3. Prepare Bot response placeholder
-    state.isProcessing = true;
-    elements.btnSend.disabled = true;
-
-    const botMsgElements = createBotMessagePlaceholder();
-    scrollToBottom();
-
-    let fullAnswer = "";
-    let accumulatedSources = [];
-
-    const removeTypingDots = () => {
-      if (botMsgElements.typingIndicator && botMsgElements.typingIndicator.parentNode) {
-        botMsgElements.typingIndicator.remove();
-      }
-      botMsgElements.bubble.querySelectorAll(".typing-indicator").forEach((el) => el.remove());
-    };
-
-    // 4. Initiate SSE Streaming
-    await window.ApiService.streamChat(state.sessionId, question, state.topK, {
-      onSources: (sources) => {
-        accumulatedSources = sources || [];
-        renderSourcesCard(botMsgElements.sourcesContainer, accumulatedSources, question);
-        scrollToBottom();
-      },
-      onToken: (token) => {
-        removeTypingDots();
-        fullAnswer += token;
-        botMsgElements.contentBox.innerHTML = formatMarkdown(fullAnswer);
-        botMsgElements.contentBox.appendChild(botMsgElements.cursor);
-        scrollToBottom();
-      },
-      onDone: () => {
-        removeTypingDots();
-        if (botMsgElements.cursor) {
-          botMsgElements.cursor.remove();
-        }
-
-        // Add Action Buttons: Copy & TTS
-        attachMessageActions(botMsgElements.actionsContainer, fullAnswer, question);
-
-        // Add 3 Dynamic Follow-up Question Chips
-        attachFollowupChips(botMsgElements.followupContainer, question, fullAnswer);
-
-        // Show Word Export button in Topbar
-        if (elements.btnExportWordTopbar) {
-          elements.btnExportWordTopbar.style.display = "inline-flex";
-        }
-
-        // Auto-TTS if enabled
-        if (state.autoTTS && window.VoiceManager) {
-          window.VoiceManager.speak(fullAnswer);
-        }
-
-        state.isProcessing = false;
-        elements.btnSend.disabled = false;
-        elements.chatInput.focus();
-        scrollToBottom();
-
-        // Refresh Sidebar Sessions List
-        loadSessionsList();
-      },
-      onError: (err) => {
-        removeTypingDots();
-        if (botMsgElements.cursor) {
-          botMsgElements.cursor.remove();
-        }
-
-        const friendlyNotice = "Sever đang bảo trì sinh viên vui lòng chờ !!!";
-        botMsgElements.contentBox.innerHTML = `
-          <div class="maintenance-notice-card">
-            <span class="notice-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="10"></circle>
-                <line x1="12" y1="16" x2="12" y2="12"></line>
-                <line x1="12" y1="8" x2="12.01" y2="8"></line>
-              </svg>
-            </span>
-            <div>
-              <div class="notice-title">Thông báo hệ thống</div>
-              <div class="notice-body">${friendlyNotice}</div>
-            </div>
-          </div>
-        `;
-        state.isProcessing = false;
-        elements.btnSend.disabled = false;
-        showToast(friendlyNotice, "error", 6000);
-      },
-    });
-  }
-
-  // =========================================================================
-  // DOM Message Rendering Helpers
-  // =========================================================================
-  function renderMessageBubble(role, content, sources = []) {
+  for (const sess of state.sessions) {
     const row = document.createElement("div");
-    row.className = `message-row ${role}`;
+    row.className = "session-item";
+    if (sess.session_id === state.sessionId && state.sidebarStatus === "active") {
+      row.classList.add("is-active");
+    }
+    row.dataset.sessionId = sess.session_id;
+    row.dataset.pinned = sess.is_pinned ? "1" : "0";
+    row.tabIndex = 0;
 
-    if (role === "user") {
-      row.innerHTML = `
-        <div class="bubble">${escapeHtml(content).replace(/\n/g, "<br>")}</div>
+    const main = document.createElement("div");
+    main.className = "session-item-main";
+
+    if (sess.is_pinned && state.sidebarStatus === "active") {
+      const pinSvg = document.createElement("span");
+      pinSvg.className = "session-pin-icon";
+      pinSvg.setAttribute("aria-hidden", "true");
+      pinSvg.innerHTML = `<svg viewBox="0 0 24 24" fill="currentColor" width="12" height="12"><path d="M16 3l5 5-2 2-2-1-4 4v5l-2 2-3-3-4 4-1-1 4-4-3-3 2-2h5l4-4-1-2 2-2z"/></svg>`;
+      main.appendChild(pinSvg);
+    }
+
+    const titleSpan = document.createElement("span");
+    titleSpan.className = "session-title-text";
+    titleSpan.textContent = sess.title || "Cuộc trò chuyện mới";
+    titleSpan.title = sess.title || "Cuộc trò chuyện mới";
+    main.appendChild(titleSpan);
+
+    if (state.sidebarStatus === "trash" && typeof sess.days_remaining === "number") {
+      const days = document.createElement("span");
+      days.className = "session-days-badge";
+      days.textContent = `${sess.days_remaining}d`;
+      days.title = `Còn ${sess.days_remaining} ngày trước khi xóa vĩnh viễn`;
+      main.appendChild(days);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "session-actions";
+
+    if (state.sidebarStatus === "active") {
+      actions.innerHTML = `
+        <button type="button" class="session-action-btn ${sess.is_pinned ? "is-pinned" : ""}" data-action="pin" title="${sess.is_pinned ? "Bỏ ghim" : "Ghim phiên"}" aria-label="${sess.is_pinned ? "Bỏ ghim" : "Ghim phiên"}">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>
+        </button>
+        <button type="button" class="session-action-btn" data-action="rename" title="Đổi tên phiên" aria-label="Đổi tên phiên">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+        </button>
+        <button type="button" class="session-action-btn is-danger" data-action="soft-delete" title="Chuyển vào thùng rác" aria-label="Chuyển vào thùng rác">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+        </button>
       `;
     } else {
-      const bubble = document.createElement("div");
-      bubble.className = "bubble";
-
-      const contentDiv = document.createElement("div");
-      contentDiv.className = "bot-markdown";
-      contentDiv.innerHTML = formatMarkdown(content);
-      bubble.appendChild(contentDiv);
-
-      if (sources && sources.length > 0) {
-        const sourcesDiv = document.createElement("div");
-        renderSourcesCard(sourcesDiv, sources, content);
-        bubble.appendChild(sourcesDiv);
-      }
-
-      const actionsDiv = document.createElement("div");
-      actionsDiv.className = "message-actions";
-      attachMessageActions(actionsDiv, content, "");
-      bubble.appendChild(actionsDiv);
-
-      const followupDiv = document.createElement("div");
-      followupDiv.className = "followup-container";
-      attachFollowupChips(followupDiv, "", content);
-      bubble.appendChild(followupDiv);
-
-      row.innerHTML = `
-        <div class="avatar bot-avatar">
-          <img src="/assets/ntu-logo.svg" alt="NTU Logo">
-        </div>
+      actions.innerHTML = `
+        <button type="button" class="session-action-btn" data-action="restore" title="Khôi phục phiên" aria-label="Khôi phục phiên">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+        </button>
+        <button type="button" class="session-action-btn is-danger" data-action="perm-delete" title="Xóa vĩnh viễn" aria-label="Xóa vĩnh viễn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
       `;
-      row.appendChild(bubble);
     }
 
-    elements.chatMessages.appendChild(row);
+    row.append(main, actions);
+    dom.sessionList.appendChild(row);
   }
+}
 
-  function createBotMessagePlaceholder() {
-    const row = document.createElement("div");
-    row.className = "message-row bot";
+function beginInlineRename(rowEl, sessionId, currentTitle) {
+  const mainEl = rowEl.querySelector(".session-item-main");
+  const titleSpan = rowEl.querySelector(".session-title-text");
+  if (!mainEl || !titleSpan) return;
 
-    const bubble = document.createElement("div");
-    bubble.className = "bubble";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.className = "session-rename-input";
+  input.value = currentTitle;
+  input.maxLength = 120;
 
-    const contentBox = document.createElement("div");
-    contentBox.className = "bot-markdown";
+  titleSpan.hidden = true;
+  mainEl.appendChild(input);
+  input.focus();
+  input.select();
 
-    const typingIndicator = document.createElement("div");
-    typingIndicator.className = "typing-indicator";
-    typingIndicator.innerHTML = `
-      <div class="typing-dot"></div>
-      <div class="typing-dot"></div>
-      <div class="typing-dot"></div>
-    `;
-    contentBox.appendChild(typingIndicator);
+  let finished = false;
+  const finish = async (save) => {
+    if (finished) return;
+    finished = true;
+    const nextTitle = input.value.trim();
+    input.remove();
+    titleSpan.hidden = false;
 
-    const cursor = document.createElement("span");
-    cursor.className = "streaming-cursor";
-
-    const sourcesContainer = document.createElement("div");
-    const actionsContainer = document.createElement("div");
-    actionsContainer.className = "message-actions";
-
-    const followupContainer = document.createElement("div");
-    followupContainer.className = "followup-container";
-
-    bubble.appendChild(contentBox);
-    bubble.appendChild(sourcesContainer);
-    bubble.appendChild(actionsContainer);
-    bubble.appendChild(followupContainer);
-
-    row.innerHTML = `
-      <div class="avatar bot-avatar">
-        <img src="/assets/ntu-logo.svg" alt="NTU Logo">
-      </div>
-    `;
-    row.appendChild(bubble);
-
-    elements.chatMessages.appendChild(row);
-
-    return {
-      row,
-      bubble,
-      contentBox,
-      typingIndicator,
-      cursor,
-      sourcesContainer,
-      actionsContainer,
-      followupContainer,
-    };
-  }
-
-  function renderSourcesCard(container, sources, queryText = "") {
-    if (!sources || sources.length === 0) return;
-
-    container.className = "sources-card";
-    container.innerHTML = `
-      <div class="sources-toggle">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"/>
-          <path d="M7 7h.01"/>
-        </svg>
-        <span>Căn cứ pháp lý trích dẫn (${sources.length} tài liệu)</span>
-      </div>
-      <div class="sources-list">
-        ${sources
-          .map((src, idx) => {
-            const articleBadge = src.article ? src.article : "Quy chế NTU";
-            const docTitle = src.title || src.doc_title || "Quy chế Đào tạo NTU";
-            const clauseText = src.clause ? ` - ${src.clause}` : "";
-            const displayTitle = `${docTitle}${clauseText}`;
-            const numScore = Number(src.score || 0.85);
-            const scorePercent = (numScore * 100).toFixed(1);
-
-            return `
-              <div class="source-item" data-index="${idx}" title="Bấm để xem nguyên văn căn cứ pháp lý">
-                <span class="source-article-badge">${escapeHtml(articleBadge)}</span>
-                <span class="source-title-line" title="${escapeHtml(displayTitle)}">${escapeHtml(displayTitle)}</span>
-                <div class="source-meter-wrap">
-                  <div class="source-progress-bar">
-                    <div class="source-progress-fill" style="width: ${scorePercent}%"></div>
-                  </div>
-                  <span class="source-score-text">${scorePercent}%</span>
-                </div>
-                <span class="btn-source-view">Xem ➔</span>
-              </div>
-            `;
-          })
-          .join("")}
-      </div>
-    `;
-
-    const sourceElements = container.querySelectorAll(".source-item");
-    sourceElements.forEach((el) => {
-      el.addEventListener("click", () => {
-        const idx = parseInt(el.getAttribute("data-index"), 10);
-        if (!isNaN(idx) && sources[idx]) {
-          openCitationModal(sources[idx], queryText);
-        }
-      });
-    });
-  }
-
-  function attachMessageActions(container, text, question) {
-    container.innerHTML = "";
-
-    // 1. Copy Button
-    const btnCopy = document.createElement("button");
-    btnCopy.type = "button";
-    btnCopy.className = "btn-msg-action";
-    btnCopy.innerHTML = `
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
-        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
-      </svg>
-      <span>Sao chép</span>
-    `;
-
-    btnCopy.addEventListener("click", () => {
-      const plainText = text.replace(/[*_#`>]/g, "").trim();
-      navigator.clipboard.writeText(plainText).then(() => {
-        btnCopy.querySelector("span").textContent = "Đã chép";
-        showToast("Đã sao chép câu trả lời vào clipboard!", "success");
-        setTimeout(() => {
-          btnCopy.querySelector("span").textContent = "Sao chép";
-        }, 2500);
-      }).catch(() => {
-        showToast("Không thể sao chép văn bản.", "error");
-      });
-    });
-    container.appendChild(btnCopy);
-
-    // 2. TTS Button
-    const btnTTS = document.createElement("button");
-    btnTTS.type = "button";
-    btnTTS.className = "btn-msg-action";
-    btnTTS.innerHTML = `
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
-        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
-      </svg>
-      <span>Nghe đọc</span>
-    `;
-
-    btnTTS.addEventListener("click", () => {
-      if (!window.VoiceManager) return;
-
-      if (window.VoiceManager.isSpeaking()) {
-        window.VoiceManager.stopSpeaking();
-        btnTTS.querySelector("span").textContent = "Nghe đọc";
-      } else {
-        btnTTS.querySelector("span").textContent = "Đang đọc...";
-        window.VoiceManager.speak(
-          text,
-          () => {},
-          () => {
-            btnTTS.querySelector("span").textContent = "Nghe đọc";
-          }
-        );
+    if (!save || !nextTitle || nextTitle === currentTitle) return;
+    try {
+      await api.updateSession(sessionId, { title: nextTitle }, state.student?.student_id);
+      if (state.sessionId === sessionId) {
+        updateSessionTitle(nextTitle);
       }
-    });
-    container.appendChild(btnTTS);
+      await loadSidebarSessions();
+      showToast("Đã đổi tên phiên hội thoại.", "success");
+    } catch (err) {
+      showToast(err.message || "Không thể đổi tên phiên.", "error");
+    }
+  };
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      finish(true);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      finish(false);
+    }
+  });
+  input.addEventListener("blur", () => finish(true));
+  input.addEventListener("click", (e) => e.stopPropagation());
+}
+
+async function openSessionById(sessionId, titleHint = "Cuộc trò chuyện mới") {
+  if (!state.student) return;
+  if (state.isStreaming && state.streamAbortController) {
+    state.streamAbortController.abort();
   }
 
-  function attachFollowupChips(container, question, answer) {
-    container.innerHTML = "";
-    const chips = generateFollowupQuestions(question, answer);
-    if (!chips || chips.length === 0) return;
+  try {
+    const history = await api.getChatHistory(sessionId, state.student.student_id);
+    state.sessionId = sessionId;
+    state.sessionPersisted = true;
+    updateSessionTitle(titleHint);
+    renderSessionList();
 
-    container.innerHTML = `
-      <div class="followup-label">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="12" cy="12" r="10"></circle>
-          <polyline points="12 16 16 12 12 8"></polyline>
-          <line x1="8" y1="12" x2="16" y2="12"></line>
-        </svg>
-        <span>Gợi ý câu hỏi tiếp theo:</span>
-      </div>
-      <div class="followup-chips"></div>
-    `;
-
-    const chipsContainer = container.querySelector(".followup-chips");
-    chips.forEach((chipText) => {
-      const chipBtn = document.createElement("button");
-      chipBtn.type = "button";
-      chipBtn.className = "followup-chip";
-      chipBtn.innerHTML = `<span>💬</span><span>${escapeHtml(chipText)}</span>`;
-
-      chipBtn.addEventListener("click", () => {
-        if (elements.chatInput) {
-          elements.chatInput.value = chipText;
-          elements.chatInput.focus();
-          handleSendMessage();
-        }
-      });
-
-      chipsContainer.appendChild(chipBtn);
-    });
-  }
-
-  function generateFollowupQuestions(question, answer) {
-    const combined = `${question} ${answer}`.toLowerCase();
-
-    if (combined.includes("học bổng") || combined.includes("rèn luyện") || combined.includes("điều 12") || combined.includes("điều 13")) {
-      return [
-        "Học bổng Xuất sắc được hỗ trợ bao nhiêu % học phí?",
-        "Điểm rèn luyện từ bao nhiêu điểm thì đủ điều kiện học bổng?",
-        "Sinh viên có môn phải học lại có được xét học bổng không?",
-      ];
-    }
-
-    if (combined.includes("cảnh báo") || combined.includes("buộc thôi học") || combined.includes("điều 7")) {
-      return [
-        "Bị cảnh báo học vụ mấy lần liên tiếp thì bị buộc thôi học?",
-        "Sinh viên bị cảnh báo học vụ được đăng ký tối đa bao nhiêu tín chỉ?",
-        "Điều kiện để được xóa cảnh báo học vụ trong kỳ tiếp theo?",
-      ];
-    }
-
-    if (combined.includes("học lại") || combined.includes("cải thiện") || combined.includes("điểm f")) {
-      return [
-        "Học phần bị điểm F có bắt buộc phải đăng ký học lại không?",
-        "Điểm C có được đăng ký học cải thiện điểm không?",
-        "Điểm sau khi học cải thiện được tính vào ĐTBCTL như thế nào?",
-      ];
-    }
-
-    if (combined.includes("tốt nghiệp") || combined.includes("đồ án") || combined.includes("khóa luận")) {
-      return [
-        "Điều kiện về số tín chỉ tích lũy để được làm đồ án tốt nghiệp?",
-        "Chuẩn đầu ra Ngoại ngữ (tiếng Anh) tốt nghiệp NTU yêu cầu gì?",
-        "Trường hợp nào sinh viên tốt nghiệp loại Giỏi bị hạ một bậc xếp loại?",
-      ];
-    }
-
-    return [
-      "Điều kiện xét học bổng khuyến khích học tập tại NTU?",
-      "Sinh viên bị cảnh báo học vụ khi điểm TBHK dưới bao nhiêu?",
-      "Quy định về chuẩn đầu ra ngoại ngữ và tin học khi tốt nghiệp?",
-    ];
-  }
-
-  function scrollToBottom() {
-    if (elements.chatMessages) {
-      elements.chatMessages.scrollTop = elements.chatMessages.scrollHeight;
-    }
-  }
-
-  // =========================================================================
-  // Modal 5: Regulation Documents Library (Thư viện Quy chế NTU)
-  // =========================================================================
-  function setupDocsLibraryModalEvents() {
-    if (elements.btnCloseDocsModal) {
-      elements.btnCloseDocsModal.addEventListener("click", closeDocsLibraryModal);
-    }
-    if (elements.btnDismissDocsModal) {
-      elements.btnDismissDocsModal.addEventListener("click", closeDocsLibraryModal);
-    }
-    if (elements.modalDocsLibrary) {
-      elements.modalDocsLibrary.addEventListener("click", (e) => {
-        if (e.target === elements.modalDocsLibrary) closeDocsLibraryModal();
-      });
-    }
-
-    // Choose File Button
-    if (elements.btnChooseFileModal && elements.fileInput) {
-      elements.btnChooseFileModal.addEventListener("click", () => {
-        elements.fileInput.click();
-      });
-    }
-
-    // File Input Change
-    if (elements.fileInput) {
-      elements.fileInput.addEventListener("change", (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (file) {
-          state.selectedFile = file;
-          if (elements.dropzoneText) {
-            elements.dropzoneText.textContent = `Đã chọn: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    const msgs = Array.isArray(history?.messages) ? history.messages : [];
+    dom.messagesList.innerHTML = "";
+    if (msgs.length === 0) {
+      dom.emptyState.hidden = false;
+      dom.messagesList.hidden = true;
+      renderEmptyState();
+    } else {
+      dom.emptyState.hidden = true;
+      dom.messagesList.hidden = false;
+      for (const msg of msgs) {
+        if (msg.role === "user") {
+          appendUserMessage(msg.content);
+        } else {
+          const ui = appendAssistantMessageShell({ animateRow: false, streaming: false });
+          renderSourcesStrip(ui.sourcesEl, msg.sources || [], { animate: false });
+          ui.rawText = msg.content || "";
+          ui.bodyEl.innerHTML = renderMarkdownSafe(ui.rawText);
+          if (msg.needs_human_review === true) {
+            renderEscalationBanner(ui.escalationEl, {
+              reason: msg.escalation_reason || "",
+              confidence: typeof msg.do_tin_cay === "number" ? msg.do_tin_cay : null,
+              question: "",
+            });
           }
-          if (elements.docTitleInput && !elements.docTitleInput.value) {
-            elements.docTitleInput.value = file.name.replace(/\.[^/.]+$/, "").replace(/[-_]/g, " ");
-          }
-          if (elements.btnUpload) elements.btnUpload.disabled = false;
+          ui.actionsEl.hidden = false;
         }
-      });
+      }
+      scrollToBottom(false);
     }
 
-    // Upload Button inside Modal
-    if (elements.btnUpload) {
-      elements.btnUpload.addEventListener("click", handleModalDocumentUpload);
+    if (isMobileViewport()) {
+      closeMobileSidebar();
     }
+  } catch (err) {
+    showToast(err.message || "Không thể tải nội dung phiên.", "error");
+  }
+}
+
+async function handleSessionListClick(event) {
+  const actionBtn = event.target.closest("[data-action]");
+  const rowEl = event.target.closest(".session-item");
+  if (!rowEl) return;
+
+  const sessionId = rowEl.dataset.sessionId;
+  if (!sessionId) return;
+
+  if (!actionBtn) {
+    if (state.sidebarStatus === "trash") {
+      showToast("Phiên đang ở Thùng rác. Bấm Khôi phục để mở lại.", "info");
+      return;
+    }
+    const found = state.sessions.find((s) => s.session_id === sessionId);
+    await openSessionById(sessionId, found?.title || "Cuộc trò chuyện mới");
+    return;
   }
 
-  function openDocsLibraryModal() {
-    if (elements.modalDocsLibrary) {
-      elements.modalDocsLibrary.style.display = "flex";
-      elements.modalDocsLibrary.setAttribute("aria-hidden", "false");
-      loadDocuments();
+  event.stopPropagation();
+  const action = actionBtn.dataset.action;
+  const studentId = state.student?.student_id || null;
+
+  if (action === "pin") {
+    const isPinned = rowEl.dataset.pinned === "1";
+    try {
+      await api.updateSession(sessionId, { is_pinned: !isPinned }, studentId);
+      await loadSidebarSessions();
+      showToast(!isPinned ? "Đã ghim phiên lên đầu danh sách." : "Đã bỏ ghim phiên.", "success");
+    } catch (err) {
+      showToast(err.message || "Không thể cập nhật ghim.", "error");
+    }
+  } else if (action === "rename") {
+    const found = state.sessions.find((s) => s.session_id === sessionId);
+    beginInlineRename(rowEl, sessionId, found?.title || "Cuộc trò chuyện mới");
+  } else if (action === "soft-delete") {
+    try {
+      await api.softDeleteSession(sessionId, studentId);
+      if (state.sessionId === sessionId) {
+        startNewSession({ silent: true });
+      }
+      await loadSidebarSessions();
+      showToast("Đã chuyển phiên vào Thùng rác.", "success");
+    } catch (err) {
+      showToast(err.message || "Không thể xóa phiên.", "error");
+    }
+  } else if (action === "restore") {
+    try {
+      await api.restoreSession(sessionId, studentId);
+      await loadSidebarSessions();
+      showToast("Đã khôi phục phiên hội thoại.", "success");
+    } catch (err) {
+      showToast(err.message || "Không thể khôi phục phiên.", "error");
+    }
+  } else if (action === "perm-delete") {
+    const ok = await askConfirm({
+      title: "Xóa vĩnh viễn phiên?",
+      message: "Toàn bộ tin nhắn trong phiên này sẽ bị xóa hoàn toàn khỏi cơ sở dữ liệu và không thể khôi phục.",
+      confirmLabel: "Xóa vĩnh viễn",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.permanentDeleteSession(sessionId, studentId);
+      await loadSidebarSessions();
+      showToast("Đã xóa vĩnh viễn phiên hội thoại.", "success");
+    } catch (err) {
+      showToast(err.message || "Không thể xóa vĩnh viễn.", "error");
     }
   }
+}
 
-  function closeDocsLibraryModal() {
-    if (elements.modalDocsLibrary) {
-      elements.modalDocsLibrary.style.display = "none";
-      elements.modalDocsLibrary.setAttribute("aria-hidden", "true");
-    }
+async function handleEmptyTrash() {
+  if (!state.student) {
+    openStudentLoginModal("Vui lòng đăng nhập MSSV để quản lý Thùng rác.");
+    return;
+  }
+  if (!state.sessions.length) {
+    showToast("Thùng rác hiện đang trống.", "info");
+    return;
+  }
+  const ok = await askConfirm({
+    title: "Dọn sạch Thùng rác?",
+    message: `Xóa vĩnh viễn toàn bộ ${state.sessions.length} phiên trong thùng rác? Hành động này không thể hoàn tác.`,
+    confirmLabel: "Dọn thùng rác",
+    danger: true,
+  });
+  if (!ok) return;
+
+  try {
+    const res = await api.emptyTrash(state.student.student_id);
+    await loadSidebarSessions();
+    showToast(res?.message || "Đã dọn sạch thùng rác.", "success");
+  } catch (err) {
+    showToast(err.message || "Không thể dọn thùng rác.", "error");
+  }
+}
+
+function startNewSession({ silent = false } = {}) {
+  if (state.isStreaming && state.streamAbortController) {
+    state.streamAbortController.abort();
+  }
+  state.sessionId = createSessionId(Boolean(state.student));
+  state.sessionPersisted = false;
+  updateSessionTitle("Cuộc trò chuyện mới");
+  dom.messagesList.innerHTML = "";
+  dom.messagesList.hidden = true;
+  dom.emptyState.hidden = false;
+  renderEmptyState();
+  renderSessionList();
+  if (isMobileViewport()) {
+    closeMobileSidebar();
+  }
+  if (!silent) {
+    dom.chatInput.focus();
+  }
+}
+
+/* ==========================================================================
+   JSON Backup & Word Export
+   ========================================================================== */
+
+async function handleExportJson() {
+  if (!state.student) {
+    openStudentLoginModal("Vui lòng đăng nhập MSSV để xuất sao lưu JSON dữ liệu cá nhân.", "export-json");
+    return;
+  }
+  try {
+    const { blob, filename } = await api.exportSessionsJson(state.student.student_id);
+    api.triggerBlobDownload(blob, filename);
+    showToast(`Đã tải xuống tệp sao lưu ${filename}.`, "success");
+  } catch (err) {
+    showToast(err.message || "Xuất JSON sao lưu thất bại.", "error");
+  }
+}
+
+async function handleImportJsonFile(event) {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+
+  if (!state.student) {
+    openStudentLoginModal("Vui lòng đăng nhập MSSV trước khi nhập dữ liệu sao lưu JSON.");
+    return;
   }
 
-  async function handleModalDocumentUpload() {
-    if (!state.selectedFile) {
-      showToast("Vui lòng chọn tệp tài liệu trước.", "info");
+  try {
+    const res = await api.importSessionsJson(file, state.student.student_id);
+    await loadSidebarSessions();
+    showToast(res?.message || "Đã khôi phục dữ liệu từ file JSON.", "success");
+  } catch (err) {
+    showToast(err.message || "Không thể nhập tệp JSON sao lưu.", "error");
+  }
+}
+
+async function handleExportWord() {
+  if (!state.student) {
+    openStudentLoginModal("Chế độ khách không lưu phiên trên máy chủ. Đăng nhập MSSV để lưu và xuất biên bản Word.");
+    return;
+  }
+  if (!state.sessionPersisted) {
+    showToast("Hãy gửi ít nhất một câu hỏi trong phiên này trước khi xuất Word.", "info");
+    return;
+  }
+  dom.btnExportWord.disabled = true;
+  try {
+    const { blob, filename } = await api.exportSessionWord(state.sessionId, state.student.student_id);
+    api.triggerBlobDownload(blob, filename);
+    showToast(`Đã xuất biên bản Word (${filename}).`, "success");
+  } catch (err) {
+    showToast(err.message || "Không thể xuất file Word cho phiên này.", "error");
+  } finally {
+    dom.btnExportWord.disabled = false;
+  }
+}
+
+/* ==========================================================================
+   Message Stream Rendering, Sources, Copy & Web Speech TTS
+   ========================================================================== */
+
+function appendUserMessage(text) {
+  const row = document.createElement("div");
+  row.className = "msg-row-user";
+
+  const bubble = document.createElement("div");
+  bubble.className = "msg-user-bubble";
+  bubble.textContent = text;
+
+  row.appendChild(bubble);
+  dom.messagesList.appendChild(row);
+  return row;
+}
+
+function appendAssistantMessageShell({ animateRow = true, streaming = true } = {}) {
+  const wrap = document.createElement("article");
+  wrap.className = "msg-assistant";
+
+  const byline = document.createElement("div");
+  byline.className = "assistant-byline";
+  byline.innerHTML = `
+    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+      <rect width="32" height="32" rx="8" fill="#005BAA"/>
+      <path d="M8.5 22.5V9.5h3.1l5.7 7.6V9.5h3.2v13h-3l-5.8-7.7v7.7H8.5z" fill="#FFFFFF"/>
+    </svg>
+    <span>NTU EduBot</span>
+  `;
+
+  const indicator = document.createElement("span");
+  indicator.className = "stream-indicator";
+  indicator.hidden = !streaming;
+  indicator.innerHTML = `<svg class="stream-spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg><span>Đang tra cứu...</span>`;
+  byline.appendChild(indicator);
+
+  const sourcesEl = document.createElement("div");
+  sourcesEl.className = "sources-strip";
+  sourcesEl.hidden = true;
+
+  const bodyEl = document.createElement("div");
+  bodyEl.className = "markdown-body";
+
+  const escalationEl = document.createElement("div");
+  escalationEl.className = "escalation-banner";
+  escalationEl.hidden = true;
+  escalationEl.setAttribute("role", "status");
+
+  const actionsEl = document.createElement("div");
+  actionsEl.className = "msg-actions";
+  actionsEl.hidden = true;
+  actionsEl.innerHTML = `
+    <button type="button" class="msg-action-btn" data-msg-action="copy" title="Sao chép nội dung">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+      <span>Sao chép</span>
+    </button>
+    <button type="button" class="msg-action-btn" data-msg-action="tts" title="Đọc to câu trả lời">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+      <span>Đọc to</span>
+    </button>
+  `;
+
+  wrap.append(byline, sourcesEl, bodyEl, escalationEl, actionsEl);
+  dom.messagesList.appendChild(wrap);
+
+  if (animateRow) {
+    staggerReveal([wrap]);
+  }
+
+  const stateObj = {
+    wrap,
+    indicator,
+    sourcesEl,
+    bodyEl,
+    escalationEl,
+    actionsEl,
+    rawText: "",
+  };
+  wrap._msgState = stateObj;
+  return stateObj;
+}
+
+function renderEscalationBanner(escalationEl, { reason = "", confidence = null, question = "" } = {}) {
+  if (!escalationEl) return;
+  const cleanReason =
+    String(reason || "").trim() ||
+    "Trường hợp ngoại lệ hoặc chưa đủ căn cứ quy chế chi tiết, cần Phòng Giáo vụ xác nhận trực tiếp.";
+  const confText =
+    typeof confidence === "number" && Number.isFinite(confidence)
+      ? `<span class="escalation-confidence-badge">Độ tin cậy ${Math.round(confidence * 100)}%</span>`
+      : "";
+
+  escalationEl.innerHTML = `
+    <div class="escalation-banner-head">
+      <span class="escalation-banner-title">Ca này cần Phòng Giáo vụ hỗ trợ trực tiếp</span>
+      ${confText}
+    </div>
+    <p class="escalation-banner-reason">${escapeHtml(cleanReason)}</p>
+    <div class="escalation-banner-actions">
+      <button
+        type="button"
+        class="escalation-hitl-btn"
+        data-escalation-action="prepare-hitl"
+        data-question="${escapeHtml(String(question || "").slice(0, 300))}"
+        data-reason="${escapeHtml(cleanReason.slice(0, 300))}"
+      >Gửi yêu cầu Giáo vụ</button>
+      <a class="escalation-hotline-link" href="tel:0981924302">Hotline NTU: 0981.924.302</a>
+    </div>
+  `;
+  escalationEl.hidden = false;
+}
+
+function renderSourcesStrip(sourcesEl, sources, { animate = true } = {}) {
+  sourcesEl.innerHTML = "";
+  if (!Array.isArray(sources) || sources.length === 0) {
+    sourcesEl.hidden = true;
+    return;
+  }
+
+  const pills = [];
+  sources.forEach((src, index) => {
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "source-pill";
+    if (src.source_type === "student" || src.source_type === "student_upload") {
+      pill.classList.add("is-student");
+    }
+
+    const articlePart = [src.article, src.clause].filter(Boolean).join(" · ");
+    const titlePart = src.doc_title || src.title || src.filename || "Quy chế NTU";
+    const label = articlePart ? `${articlePart} — ${titlePart}` : titlePart;
+
+    const idxSpan = document.createElement("span");
+    idxSpan.className = "source-pill-idx";
+    idxSpan.textContent = `[${index + 1}]`;
+
+    const labelSpan = document.createElement("span");
+    labelSpan.className = "source-pill-label";
+    labelSpan.textContent = label;
+    labelSpan.title = label;
+
+    pill.append(idxSpan, labelSpan);
+
+    if (typeof src.score === "number" && src.score > 0) {
+      const scoreSpan = document.createElement("span");
+      scoreSpan.className = "source-pill-score";
+      scoreSpan.textContent = `${Math.round(src.score * 100)}%`;
+      pill.appendChild(scoreSpan);
+    }
+
+    state.sourceDataMap.set(pill, src);
+    sourcesEl.appendChild(pill);
+    pills.push(pill);
+  });
+
+  sourcesEl.hidden = false;
+  if (animate) {
+    staggerReveal(pills);
+  }
+}
+
+async function handleSourcePillClick(pillEl) {
+  const src = state.sourceDataMap.get(pillEl);
+  if (!src) return;
+
+  const docId = extractDocIdFromSource(src);
+  const titleText = src.doc_title || src.title || src.filename || "Tài liệu trích dẫn";
+  const isStudentSource = src.source_type === "student" || src.source_type === "student_upload";
+
+  dom.docDetailTitle.textContent = titleText;
+  dom.docDetailScopeBadge.textContent = isStudentSource ? "Tài liệu cá nhân" : "Quy chế chính thức NTU";
+  dom.docDetailScopeBadge.className = isStudentSource ? "badge badge-amber" : "badge badge-blue";
+  dom.docDetailFilename.textContent = src.filename || (docId || "Văn bản");
+  dom.docDetailChunks.textContent = src.article ? [src.article, src.clause].filter(Boolean).join(" · ") : "Trích dẫn";
+
+  if (src.content && String(src.content).trim()) {
+    dom.docDetailExcerptText.textContent = src.content;
+    dom.docDetailExcerptBox.hidden = false;
+  } else {
+    dom.docDetailExcerptBox.hidden = true;
+  }
+
+  dom.docDetailFileLink.hidden = true;
+  dom.docDetailContent.textContent = "Đang tải toàn văn tài liệu...";
+  openModal("modal-doc-detail");
+
+  if (!docId) {
+    dom.docDetailContent.textContent = src.content || "Không có mã tài liệu để tải toàn văn.";
+    return;
+  }
+
+  try {
+    const detail = await api.getDocumentDetail(docId, state.student?.student_id || null);
+    dom.docDetailTitle.textContent = detail.title || titleText;
+    dom.docDetailFilename.textContent = detail.filename || src.filename || docId;
+    dom.docDetailChunks.textContent = `${detail.total_chunks || 0} đoạn trích`;
+    dom.docDetailContent.textContent = detail.content || src.content || "(Tài liệu trống)";
+
+    if (detail.has_file) {
+      dom.docDetailFileLink.href = api.getDocumentFileUrl(docId, state.student?.student_id || null);
+      dom.docDetailFileLink.hidden = false;
+    }
+  } catch (err) {
+    dom.docDetailContent.textContent = src.content || `Không tải được toàn văn: ${err.message}`;
+  }
+}
+
+function stopSpeechPlayback() {
+  if (typeof window.speechSynthesis !== "undefined") {
+    window.speechSynthesis.cancel();
+  }
+  if (state.speakingButtonEl) {
+    state.speakingButtonEl.classList.remove("is-speaking");
+    const label = state.speakingButtonEl.querySelector("span");
+    if (label) label.textContent = "Đọc to";
+    state.speakingButtonEl = null;
+  }
+}
+
+async function handleMessageActionClick(event) {
+  const pill = event.target.closest(".source-pill");
+  if (pill) {
+    await handleSourcePillClick(pill);
+    return;
+  }
+
+  const escalationBtn = event.target.closest('[data-escalation-action="prepare-hitl"]');
+  if (escalationBtn) {
+    if (!state.student) {
+      openStudentLoginModal("Vui lòng đăng nhập MSSV để gửi phiếu yêu cầu lên Phòng Giáo vụ.");
+      return;
+    }
+    const q = escalationBtn.dataset.question || "";
+    const reason = escalationBtn.dataset.reason || "";
+    const qPart = q ? ` cho câu hỏi: "${q}"` : "";
+    const rPart = reason ? ` (Lý do: ${reason})` : "";
+    dom.chatInput.value = `Hãy gửi yêu cầu lên Phòng Giáo vụ hỗ trợ trực tiếp${qPart}${rPart}.`;
+    autoResizeComposer();
+    dom.chatInput.focus();
+    showToast("Đã soạn sẵn yêu cầu gửi Phòng Giáo vụ — bấm Gửi để lập phiếu chờ duyệt.", "info");
+    return;
+  }
+
+  const actionBtn = event.target.closest("[data-msg-action]");
+  if (!actionBtn) return;
+
+  const article = actionBtn.closest(".msg-assistant");
+  const msgState = article?._msgState;
+  const rawText = msgState?.rawText || article?.querySelector(".markdown-body")?.textContent || "";
+  const action = actionBtn.dataset.msgAction;
+
+  if (action === "copy") {
+    try {
+      await navigator.clipboard.writeText(rawText);
+      showToast("Đã sao chép nội dung trả lời.", "success");
+    } catch {
+      showToast("Trình duyệt không cho phép sao chép tự động.", "warning");
+    }
+  } else if (action === "tts") {
+    if (typeof window.speechSynthesis === "undefined") {
+      showToast("Trình duyệt hiện tại không hỗ trợ đọc giọng nói (Web Speech API).", "warning");
       return;
     }
 
-    const title = elements.docTitleInput ? elements.docTitleInput.value.trim() : "";
-    const uploadBtn = elements.btnUpload;
-    uploadBtn.disabled = true;
-    uploadBtn.innerHTML = `<span>⏳ Đang xử lý...</span>`;
-
-    try {
-      showToast(`Đang phân tích và nạp tệp "${state.selectedFile.name}"...`, "info", 8000);
-      const res = await window.ApiService.uploadDocument(state.selectedFile, title, state.studentId);
-      showToast(`Nạp thành công! Đã trích xuất ${res.total_chunks || 0} đoạn trích.`, "success");
-
-      state.selectedFile = null;
-      if (elements.fileInput) elements.fileInput.value = "";
-      if (elements.docTitleInput) elements.docTitleInput.value = "";
-      if (elements.dropzoneText) elements.dropzoneText.textContent = "Hỗ trợ PDF, Text, Ảnh Scan OCR hoặc Video/Audio bài giảng.";
-
-      await loadDocuments();
-    } catch (err) {
-      showToast(`Lỗi nạp tài liệu: ${err.message}`, "error", 6000);
-    } finally {
-      uploadBtn.disabled = false;
-      uploadBtn.innerHTML = `<span>🚀 Nạp vào Kho Tri thức</span>`;
+    if (state.speakingButtonEl === actionBtn) {
+      stopSpeechPlayback();
+      return;
     }
+
+    stopSpeechPlayback();
+
+    const spokenText = normalizeTextForSpeech(rawText);
+    if (!spokenText) {
+      showToast("Không có nội dung văn bản để đọc.", "info");
+      return;
+    }
+
+    if (!state.voiceConfig) {
+      try {
+        state.voiceConfig = await api.getVoiceConfig();
+      } catch {
+        state.voiceConfig = { lang: "vi-VN", rate: 1.0, pitch: 1.0 };
+      }
+    }
+
+    const utterance = new SpeechSynthesisUtterance(spokenText);
+    utterance.lang = state.voiceConfig.lang || "vi-VN";
+    utterance.rate = Number(state.voiceConfig.rate || 1.0);
+    utterance.pitch = Number(state.voiceConfig.pitch || 1.0);
+
+    const voices = window.speechSynthesis.getVoices();
+    const viVoice = voices.find((v) => v.lang && v.lang.toLowerCase().startsWith("vi"));
+    if (viVoice) {
+      utterance.voice = viVoice;
+    }
+
+    state.speakingButtonEl = actionBtn;
+    actionBtn.classList.add("is-speaking");
+    const labelSpan = actionBtn.querySelector("span");
+    if (labelSpan) labelSpan.textContent = "Dừng đọc";
+
+    const cleanup = () => {
+      if (state.speakingButtonEl === actionBtn) {
+        actionBtn.classList.remove("is-speaking");
+        if (labelSpan) labelSpan.textContent = "Đọc to";
+        state.speakingButtonEl = null;
+      }
+    };
+    utterance.onend = cleanup;
+    utterance.onerror = cleanup;
+
+    window.speechSynthesis.speak(utterance);
+  }
+}
+
+/* ==========================================================================
+   Sending Chat Messages & SSE Streaming
+   ========================================================================== */
+
+function updateSendButtonUI() {
+  const streaming = state.isStreaming;
+  const hasText = Boolean(dom.chatInput && dom.chatInput.value.trim().length > 0);
+  dom.btnSendOrStop.classList.toggle("is-streaming", streaming);
+  dom.btnSendOrStop.classList.toggle("is-ready", !streaming && hasText);
+  dom.iconSend.hidden = streaming;
+  dom.iconStop.hidden = !streaming;
+  dom.btnSendOrStop.title = streaming ? "Dừng trả lời" : "Gửi câu hỏi (Enter)";
+  dom.btnSendOrStop.setAttribute("aria-label", streaming ? "Dừng trả lời" : "Gửi câu hỏi");
+}
+
+function autoResizeComposer() {
+  const el = dom.chatInput;
+  el.style.height = "auto";
+  el.style.height = `${Math.min(el.scrollHeight, 180)}px`;
+  updateSendButtonUI();
+}
+
+async function handleSendOrStop() {
+  if (state.isStreaming && state.streamAbortController) {
+    state.streamAbortController.abort();
+    return;
   }
 
-  async function loadDocuments() {
-    if (!elements.documentsList) return;
+  const question = dom.chatInput.value.trim();
+  if (!question) return;
+  if (state.isUploading) {
+    showToast("Vui lòng đợi tài liệu đang xử lý hoàn tất.", "info");
+    return;
+  }
+
+  dom.chatInput.value = "";
+  autoResizeComposer();
+
+  dom.emptyState.hidden = true;
+  dom.messagesList.hidden = false;
+
+  appendUserMessage(question);
+  const assistantUI = appendAssistantMessageShell({ animateRow: true, streaming: true });
+  scrollToBottom(true);
+
+  const abortController = new AbortController();
+  state.isStreaming = true;
+  state.streamAbortController = abortController;
+  updateSendButtonUI();
+
+  let rafScheduled = false;
+  const flushMarkdown = () => {
+    rafScheduled = false;
+    const stickBottom = isNearBottom(dom.chatViewport, 110);
+    assistantUI.bodyEl.innerHTML = renderMarkdownSafe(assistantUI.rawText);
+    if (stickBottom) {
+      scrollToBottom(false);
+    }
+  };
+
+  try {
+    const result = await api.streamChat(
+      {
+        session_id: state.sessionId,
+        question,
+        top_k: 5,
+        student_id: state.student?.student_id || null,
+        active_doc_ids: state.activeDocs.map((d) => d.doc_id),
+        search_mode: state.searchMode,
+      },
+      {
+        signal: abortController.signal,
+        onSources(sources) {
+          renderSourcesStrip(assistantUI.sourcesEl, sources, { animate: true });
+          const pulseLabel = assistantUI.indicator.querySelector("span:last-child");
+          if (pulseLabel) pulseLabel.textContent = "Đang soạn câu trả lời...";
+        },
+        onMessage(token) {
+          assistantUI.rawText += token;
+          if (!rafScheduled) {
+            rafScheduled = true;
+            requestAnimationFrame(flushMarkdown);
+          }
+        },
+        onDone(donePayload) {
+          assistantUI.bodyEl.innerHTML = renderMarkdownSafe(assistantUI.rawText);
+          assistantUI.indicator.hidden = true;
+          if (donePayload && donePayload.can_nguoi_xu_ly === true) {
+            renderEscalationBanner(assistantUI.escalationEl, {
+              reason: donePayload.ly_do_chuyen_giao_vu || "",
+              confidence: typeof donePayload.do_tin_cay === "number" ? donePayload.do_tin_cay : null,
+              question,
+            });
+          }
+          assistantUI.actionsEl.hidden = !assistantUI.rawText.trim();
+          scrollToBottom(false);
+        },
+        onError(err) {
+          assistantUI.indicator.hidden = true;
+          if (!assistantUI.rawText.trim()) {
+            assistantUI.bodyEl.innerHTML = `<div class="inline-notice is-error">${escapeHtml(err.message)}</div>`;
+          }
+          showToast(err.message || "Lỗi khi tạo câu trả lời.", "error");
+        },
+      }
+    );
+
+    if (result?.aborted) {
+      assistantUI.indicator.hidden = true;
+      if (assistantUI.rawText.trim()) {
+        assistantUI.bodyEl.innerHTML = renderMarkdownSafe(assistantUI.rawText);
+        assistantUI.actionsEl.hidden = false;
+      } else {
+        assistantUI.bodyEl.innerHTML = `<p style="color:var(--text-muted); font-style:italic;">Đã dừng tạo phản hồi.</p>`;
+      }
+      showToast("Đã dừng luồng phản hồi.", "info");
+    } else if (state.student) {
+      state.sessionPersisted = true;
+      await loadSidebarSessions();
+      const updatedSession = state.sessions.find((s) => s.session_id === state.sessionId);
+      if (updatedSession && updatedSession.title) {
+        updateSessionTitle(updatedSession.title);
+      }
+    }
+  } catch (err) {
+    assistantUI.indicator.hidden = true;
+    const msg = err?.message || "Không thể kết nối máy chủ NTU EduBot.";
+    assistantUI.bodyEl.innerHTML = `<div class="inline-notice is-error">${escapeHtml(msg)}</div>`;
+    showToast(msg, "error");
+  } finally {
+    state.isStreaming = false;
+    state.streamAbortController = null;
+    updateSendButtonUI();
+    dom.chatInput.focus();
+  }
+}
+
+/* ==========================================================================
+   Active Attached Docs, File Upload, Camera OCR & My Docs Modal
+   ========================================================================== */
+
+function addActiveDoc(doc) {
+  if (!doc || !doc.doc_id) return;
+  if (!state.activeDocs.some((d) => d.doc_id === doc.doc_id)) {
+    state.activeDocs.push({
+      doc_id: doc.doc_id,
+      title: doc.title || doc.filename || doc.doc_id,
+      filename: doc.filename || "",
+    });
+    renderActiveDocsBar();
+  }
+}
+
+function removeActiveDocContext(docId) {
+  state.activeDocs = state.activeDocs.filter((d) => d.doc_id !== docId);
+  renderActiveDocsBar();
+}
+
+function renderActiveDocsBar() {
+  dom.activeDocsBar.innerHTML = "";
+  if (state.activeDocs.length === 0) {
+    dom.activeDocsBar.hidden = true;
+    return;
+  }
+
+  dom.activeDocsBar.hidden = false;
+  for (const doc of state.activeDocs) {
+    const chip = document.createElement("div");
+    chip.className = "doc-chip";
+    chip.dataset.docId = doc.doc_id;
+
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "doc-chip-open";
+    openBtn.dataset.docAction = "view";
+    openBtn.title = `Xem nội dung: ${doc.title}`;
+    openBtn.innerHTML = `
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+        <polyline points="14 2 14 8 20 8"/>
+      </svg>
+      <span class="doc-chip-title">${escapeHtml(doc.title)}</span>
+    `;
+
+    const detachBtn = document.createElement("button");
+    detachBtn.type = "button";
+    detachBtn.className = "doc-chip-btn";
+    detachBtn.dataset.docAction = "detach";
+    detachBtn.title = "Gỡ khỏi ngữ cảnh chat";
+    detachBtn.setAttribute("aria-label", `Gỡ ${doc.title} khỏi ngữ cảnh`);
+    detachBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "doc-chip-btn is-delete";
+    deleteBtn.dataset.docAction = "delete";
+    deleteBtn.title = "Xóa vĩnh viễn tài liệu khỏi kho";
+    deleteBtn.setAttribute("aria-label", `Xóa tài liệu ${doc.title}`);
+    deleteBtn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>`;
+
+    chip.append(openBtn, detachBtn, deleteBtn);
+    dom.activeDocsBar.appendChild(chip);
+  }
+}
+
+async function openDocReaderModal(docId) {
+  dom.docDetailTitle.textContent = "Chi tiết tài liệu";
+  dom.docDetailScopeBadge.textContent = "Đang tải...";
+  dom.docDetailScopeBadge.className = "badge badge-neutral";
+  dom.docDetailFilename.textContent = docId;
+  dom.docDetailChunks.textContent = "";
+  dom.docDetailExcerptBox.hidden = true;
+  dom.docDetailFileLink.hidden = true;
+  dom.docDetailContent.textContent = "Đang tải nội dung tài liệu...";
+  openModal("modal-doc-detail");
+
+  try {
+    const detail = await api.getDocumentDetail(docId, state.student?.student_id || null);
+    const isStu = detail.scope === "student";
+    dom.docDetailTitle.textContent = detail.title || detail.filename || docId;
+    dom.docDetailScopeBadge.textContent = isStu ? "Tài liệu cá nhân" : "Quy chế chính thức NTU";
+    dom.docDetailScopeBadge.className = isStu ? "badge badge-amber" : "badge badge-blue";
+    dom.docDetailFilename.textContent = detail.filename || docId;
+    dom.docDetailChunks.textContent = `${detail.total_chunks || 0} đoạn trích`;
+    dom.docDetailContent.textContent = detail.content || "(Chưa có văn bản trích xuất)";
+    if (detail.has_file) {
+      dom.docDetailFileLink.href = api.getDocumentFileUrl(docId, state.student?.student_id || null);
+      dom.docDetailFileLink.hidden = false;
+    }
+  } catch (err) {
+    dom.docDetailContent.textContent = `Không thể đọc tài liệu: ${err.message}`;
+  }
+}
+
+async function handleActiveDocsClick(event) {
+  const actionEl = event.target.closest("[data-doc-action]");
+  const chipEl = event.target.closest(".doc-chip");
+  if (!actionEl || !chipEl) return;
+
+  const docId = chipEl.dataset.docId;
+  const action = actionEl.dataset.docAction;
+  const docObj = state.activeDocs.find((d) => d.doc_id === docId);
+
+  if (action === "view") {
+    await openDocReaderModal(docId);
+  } else if (action === "detach") {
+    removeActiveDocContext(docId);
+    showToast("Đã gỡ tài liệu khỏi ngữ cảnh câu hỏi.", "info");
+  } else if (action === "delete") {
+    if (!state.student) {
+      openStudentLoginModal("Vui lòng đăng nhập MSSV để xóa tài liệu cá nhân.");
+      return;
+    }
+    const ok = await askConfirm({
+      title: "Xóa tài liệu cá nhân?",
+      message: `Xóa vĩnh viễn "${docObj?.title || docId}" khỏi kho dữ liệu của bạn?`,
+      confirmLabel: "Xóa tài liệu",
+      danger: true,
+    });
+    if (!ok) return;
 
     try {
-      const rawDocs = await window.ApiService.getDocuments(state.studentId);
-      elements.documentsList.innerHTML = "";
+      await api.deleteDocument(docId, state.student.student_id);
+      removeActiveDocContext(docId);
+      showToast("Đã xóa tài liệu cá nhân.", "success");
+    } catch (err) {
+      showToast(err.message || "Không thể xóa tài liệu.", "error");
+    }
+  }
+}
 
-      // Phân quyền: Lọc bỏ hoàn toàn tài liệu gốc Nhà trường (ntu_quy_che_2026) khỏi danh sách chỉnh sửa/xóa của sinh viên
-      const studentDocs = (rawDocs || []).filter(
-        (doc) =>
-          !doc.is_system_doc &&
-          doc.doc_id !== "ntu_quy_che_2026" &&
-          doc.filename !== "quy_che_dao_tao_ntu.txt"
-      );
+function setUploadingStatus(busy, text = "") {
+  state.isUploading = busy;
+  dom.btnAttachFile.disabled = busy;
+  dom.btnScanOcr.disabled = busy;
+  dom.composerStatus.textContent = text;
+  dom.composerStatus.hidden = !text;
+}
 
-      if (elements.docCountBadge) {
-        elements.docCountBadge.textContent = `${studentDocs.length}`;
+async function handleFileUpload(file, isCameraOcr = false) {
+  if (!file) return;
+  if (!state.student) {
+    openStudentLoginModal(
+      "Vui lòng đăng nhập MSSV trước khi tải tài liệu hoặc ảnh OCR vào kho cá nhân.",
+      isCameraOcr ? "camera" : "upload"
+    );
+    return;
+  }
+
+  setUploadingStatus(true, isCameraOcr ? "Đang nhận diện OCR..." : "Đang xử lý tệp...");
+  try {
+    const fn = isCameraOcr ? api.scanCameraDocument : api.uploadDocument;
+    const res = await fn({
+      file,
+      student_id: state.student.student_id,
+      scope: "student",
+    });
+
+    addActiveDoc({
+      doc_id: res.doc_id,
+      title: res.extra_info?.title || res.filename || file.name,
+      filename: res.filename || file.name,
+    });
+    showToast(
+      `Đã nạp "${res.extra_info?.title || res.filename}" (${res.total_chunks} đoạn trích). Bạn có thể hỏi hoặc đối chiếu ngay.`,
+      "success",
+      5000
+    );
+  } catch (err) {
+    showToast(err.message || "Tải lên và xử lý tài liệu thất bại.", "error");
+  } finally {
+    setUploadingStatus(false, "");
+  }
+}
+
+async function openMyDocsModal() {
+  if (!state.student) {
+    openStudentLoginModal("Vui lòng đăng nhập MSSV để xem danh sách tài liệu cá nhân đã tải lên.");
+    return;
+  }
+  dom.myDocsList.innerHTML = `<div class="skeleton-line" style="width:100%; height:44px;"></div>`;
+  openModal("modal-my-docs");
+
+  try {
+    const docs = await api.listStudentDocuments(state.student.student_id);
+    renderMyDocsList(Array.isArray(docs) ? docs : []);
+  } catch (err) {
+    if (err?.status === 401) {
+      closeModal("modal-my-docs");
+      handleStudentAuthExpired(err);
+      return;
+    }
+    dom.myDocsList.innerHTML = `<div class="inline-notice is-error">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+function renderMyDocsList(docs) {
+  dom.myDocsList.innerHTML = "";
+  if (!docs.length) {
+    dom.myDocsList.innerHTML = `<p style="margin:8px 0; color:var(--text-muted); text-align:center;">Bạn chưa tải lên tài liệu cá nhân nào.</p>`;
+    return;
+  }
+
+  for (const doc of docs) {
+    const isAttached = state.activeDocs.some((d) => d.doc_id === doc.doc_id);
+    const row = document.createElement("div");
+    row.className = "my-doc-row";
+    row.dataset.docId = doc.doc_id;
+    row.dataset.title = doc.title || doc.filename || doc.doc_id;
+    row.dataset.filename = doc.filename || "";
+
+    const info = document.createElement("div");
+    info.className = "my-doc-info";
+    info.innerHTML = `
+      <div class="my-doc-title" title="${escapeHtml(doc.title || doc.filename)}">${escapeHtml(doc.title || doc.filename)}</div>
+      <div class="my-doc-sub">${escapeHtml(doc.filename || "")} · <span class="mono-num">${doc.total_chunks || 0}</span> đoạn</div>
+    `;
+
+    const actions = document.createElement("div");
+    actions.className = "my-doc-actions";
+    actions.innerHTML = `
+      <button type="button" class="btn btn-sm ${isAttached ? "btn-primary" : "btn-secondary"}" data-mydoc-action="toggle">
+        ${isAttached ? "Đang gắn" : "Gắn vào chat"}
+      </button>
+      <button type="button" class="btn btn-sm btn-ghost" data-mydoc-action="view">Xem</button>
+      <button type="button" class="btn btn-sm btn-danger-ghost" data-mydoc-action="delete">Xóa</button>
+    `;
+
+    row.append(info, actions);
+    dom.myDocsList.appendChild(row);
+  }
+}
+
+async function handleMyDocsClick(event) {
+  const btn = event.target.closest("[data-mydoc-action]");
+  const row = event.target.closest(".my-doc-row");
+  if (!btn || !row) return;
+
+  const docId = row.dataset.docId;
+  const title = row.dataset.title;
+  const filename = row.dataset.filename;
+  const action = btn.dataset.mydocAction;
+
+  if (action === "toggle") {
+    const exists = state.activeDocs.some((d) => d.doc_id === docId);
+    if (exists) {
+      removeActiveDocContext(docId);
+      btn.className = "btn btn-sm btn-secondary";
+      btn.textContent = "Gắn vào chat";
+    } else {
+      addActiveDoc({ doc_id: docId, title, filename });
+      btn.className = "btn btn-sm btn-primary";
+      btn.textContent = "Đang gắn";
+    }
+  } else if (action === "view") {
+    await openDocReaderModal(docId);
+  } else if (action === "delete") {
+    const ok = await askConfirm({
+      title: "Xóa tài liệu cá nhân?",
+      message: `Xóa vĩnh viễn "${title}"?`,
+      confirmLabel: "Xóa tài liệu",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.deleteDocument(docId, state.student.student_id);
+      removeActiveDocContext(docId);
+      row.remove();
+      if (!dom.myDocsList.children.length) {
+        renderMyDocsList([]);
       }
+      showToast("Đã xóa tài liệu cá nhân.", "success");
+    } catch (err) {
+      showToast(err.message || "Không thể xóa tài liệu.", "error");
+    }
+  }
+}
 
-      if (studentDocs.length === 0) {
-        elements.documentsList.innerHTML = `
-          <div style="font-size:0.85rem; color:#8e918f; padding:22px 0; text-align:center;">
-            Bạn chưa nạp tài liệu riêng nào.<br>
-            <span style="font-size:0.78rem; color:#6b7280;">(Tài liệu gốc của Nhà trường vẫn được hệ thống RAG dùng trả lời tự động ngầm).</span>
-          </div>`;
+/* ==========================================================================
+   Voice STT Recording (MediaRecorder -> /api/v1/voice/transcribe)
+   ========================================================================== */
+
+function stopRecordingStreams() {
+  if (state.recordingTimerId) {
+    clearInterval(state.recordingTimerId);
+    state.recordingTimerId = null;
+  }
+  if (state.mediaStream) {
+    state.mediaStream.getTracks().forEach((track) => track.stop());
+    state.mediaStream = null;
+  }
+  state.isRecording = false;
+  dom.btnVoiceRecord.classList.remove("is-recording");
+  dom.voiceBtnLabel.textContent = "Ghi âm";
+  dom.voiceTimer.hidden = true;
+  dom.voiceTimer.textContent = "00:00";
+}
+
+async function handleVoiceToggle() {
+  if (state.isRecording && state.mediaRecorder) {
+    try {
+      state.mediaRecorder.stop();
+    } catch {
+      stopRecordingStreams();
+    }
+    return;
+  }
+
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+    showToast("Trình duyệt không hỗ trợ ghi âm microphone.", "warning");
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    state.mediaStream = stream;
+    state.audioChunks = [];
+
+    const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4"];
+    const chosenMime = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+    const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+    state.mediaRecorder = recorder;
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        state.audioChunks.push(ev.data);
+      }
+    };
+
+    recorder.onstop = async () => {
+      const mimeType = recorder.mimeType || chosenMime || "audio/webm";
+      const chunks = state.audioChunks.slice();
+      stopRecordingStreams();
+
+      if (!chunks.length) {
+        showToast("Không thu được dữ liệu âm thanh.", "warning");
         return;
       }
 
-      studentDocs.forEach((doc) => {
-        const item = document.createElement("div");
-        item.className = "doc-item";
+      const blob = new Blob(chunks, { type: mimeType });
+      const ext = mimeType.includes("mp4") ? "mp4" : "webm";
 
-        const titleText = doc.title || doc.filename || "Tài liệu sinh viên";
-        const chunksCount = doc.total_chunks || 0;
-
-        item.innerHTML = `
-          <div class="doc-info" title="${escapeHtml(titleText)}">
-            <span class="doc-name">${escapeHtml(titleText)}</span>
-            <span class="doc-meta">
-              <span>${chunksCount} đoạn trích</span>
-              <span>•</span>
-              <span>${doc.filename ? escapeHtml(doc.filename.slice(0, 26)) : "Tài liệu"}</span>
-            </span>
-          </div>
-          <div class="doc-actions" style="display:flex; gap:6px; align-items:center;">
-            <button type="button" class="btn-session-action btn-doc-action-view" title="Xem nội dung đã trích xuất" data-docid="${doc.doc_id}">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                <circle cx="12" cy="12" r="3"></circle>
-              </svg>
-            </button>
-            <button type="button" class="btn-session-action btn-doc-action-rename" title="Đổi tên tài liệu" data-docid="${doc.doc_id}">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 20h9"></path>
-                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
-              </svg>
-            </button>
-            <button type="button" class="btn-session-action btn-doc-action-delete" title="Xóa tài liệu này" data-docid="${doc.doc_id}">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="3 6 5 6 21 6"></polyline>
-                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
-                <line x1="10" y1="11" x2="10" y2="17"></line>
-                <line x1="14" y1="11" x2="14" y2="17"></line>
-              </svg>
-            </button>
-          </div>
-        `;
-
-        // 1. Xem nội dung
-        const viewBtn = item.querySelector(".btn-doc-action-view");
-        viewBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openDocContentModal(doc.doc_id, titleText, doc.filename);
-        });
-
-        // 2. Sửa tên
-        const renameBtn = item.querySelector(".btn-doc-action-rename");
-        renameBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          openDocRenameModal(doc.doc_id, titleText);
-        });
-
-        // 3. Xóa tài liệu
-        const deleteBtn = item.querySelector(".btn-doc-action-delete");
-        deleteBtn.addEventListener("click", async (e) => {
-          e.stopPropagation();
-          deleteBtn.disabled = true;
-          deleteBtn.innerHTML = `...`;
-
-          try {
-            await window.ApiService.deleteDocument(doc.doc_id);
-            showToast("Đã xóa tài liệu khỏi cơ sở tri thức.", "success", 2500);
-            await loadDocuments();
-          } catch (delErr) {
-            showToast(`Lỗi khi xóa: ${delErr.message}`, "error");
-            deleteBtn.disabled = false;
-            deleteBtn.innerHTML = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`;
-          }
-        });
-
-        elements.documentsList.appendChild(item);
-      });
-    } catch (e) {
-      console.warn("Could not load documents list:", e);
-    }
-  }
-
-  // =========================================================================
-  // Citation Modal Logic
-  // =========================================================================
-  function setupCitationModalEvents() {
-    if (elements.btnCloseCitation) elements.btnCloseCitation.addEventListener("click", closeCitationModal);
-    if (elements.btnDismissCitation) elements.btnDismissCitation.addEventListener("click", closeCitationModal);
-    if (elements.modalCitation) {
-      elements.modalCitation.addEventListener("click", (e) => {
-        if (e.target === elements.modalCitation) closeCitationModal();
-      });
-    }
-
-    if (elements.btnCopyCitation) {
-      elements.btnCopyCitation.addEventListener("click", () => {
-        if (!state.activeCitation) return;
-        const c = state.activeCitation;
-        const textToCopy = `[CĂN CỨ PHÁP LÝ TRÍCH DẪN - ĐẠI HỌC NGUYỄN TRÃI]\n` +
-          `Văn bản: ${c.title || c.doc_title || "Quy chế Đào tạo NTU"}\n` +
-          `Điều/Khoản: ${c.article || ""}${c.clause ? " - " + c.clause : ""}\n` +
-          `Độ tin cậy: ${c.score ? (c.score * 100).toFixed(1) + "%" : "Cao"}\n\n` +
-          `NỘI DUNG NGUYÊN VĂN:\n${c.content || ""}`;
-
-        navigator.clipboard.writeText(textToCopy).then(() => {
-          showToast("Đã sao chép trích dẫn căn cứ vào clipboard!", "success");
-        }).catch(() => {
-          showToast("Không thể sao chép vào clipboard.", "error");
-        });
-      });
-    }
-  }
-
-  function openCitationModal(sourceItem, queryText = "") {
-    state.activeCitation = sourceItem;
-
-    if (elements.citationDocTitle) {
-      elements.citationDocTitle.textContent = sourceItem.title || sourceItem.doc_title || "Quy chế Đào tạo trình độ Đại học - NTU";
-    }
-
-    const locText = [sourceItem.article, sourceItem.clause].filter(Boolean).join(" - ");
-    if (elements.citationLocation) {
-      elements.citationLocation.textContent = locText ? `Căn cứ: ${locText}` : "Căn cứ pháp lý trích dẫn";
-    }
-
-    if (elements.citationScore) {
-      const scoreNum = sourceItem.score ? Number(sourceItem.score) : 0.85;
-      elements.citationScore.textContent = `Độ tin cậy: ${(scoreNum * 100).toFixed(1)}%`;
-    }
-
-    if (elements.citationFilename) {
-      elements.citationFilename.textContent = sourceItem.filename || "quy_che_dao_tao_ntu.txt";
-    }
-
-    if (elements.citationContent) {
-      const rawContent = sourceItem.content || "(Không có nội dung nguyên văn trích xuất)";
-      elements.citationContent.innerHTML = highlightKeywordsInText(rawContent, queryText || state.currentQuestion);
-    }
-
-    if (elements.modalCitation) {
-      elements.modalCitation.style.display = "flex";
-      elements.modalCitation.setAttribute("aria-hidden", "false");
-    }
-  }
-
-  function closeCitationModal() {
-    if (elements.modalCitation) {
-      elements.modalCitation.style.display = "none";
-      elements.modalCitation.setAttribute("aria-hidden", "true");
-    }
-  }
-
-  function highlightKeywordsInText(text, query) {
-    if (!text) return "";
-    let safe = escapeHtml(text);
-    if (!query) return safe;
-
-    const tokens = query
-      .toLowerCase()
-      .split(/[\s,?\.\!]+/)
-      .filter((w) => w.length > 2 && !["sinh", "viên", "trường", "được", "không", "cho", "của", "và"].includes(w));
-
-    tokens.forEach((token) => {
+      setUploadingStatus(true, "Đang chuyển giọng nói...");
       try {
-        const regex = new RegExp(`(${token})`, "gi");
-        safe = safe.replace(regex, '<span class="badge-legal">$1</span>');
-      } catch {
-        // Ignore
-      }
-    });
-
-    return safe;
-  }
-
-  // =========================================================================
-  // GPA & Scholarship Calculator Logic
-  // =========================================================================
-  function setupGpaCalculatorEvents() {
-    if (elements.btnCloseGpaCalc) elements.btnCloseGpaCalc.addEventListener("click", closeGpaCalcModal);
-    if (elements.btnDismissGpaCalc) elements.btnDismissGpaCalc.addEventListener("click", closeGpaCalcModal);
-    if (elements.modalGpaCalc) {
-      elements.modalGpaCalc.addEventListener("click", (e) => {
-        if (e.target === elements.modalGpaCalc) closeGpaCalcModal();
-      });
-    }
-
-    const calcInputs = [
-      elements.inputCalcGpa,
-      elements.inputCalcDrl,
-      elements.inputCalcCredits,
-      elements.selectCalcYear,
-      elements.checkHasFail,
-    ];
-    calcInputs.forEach((input) => {
-      if (input) {
-        input.addEventListener("input", calculateGpaAndScholarship);
-        input.addEventListener("change", calculateGpaAndScholarship);
-      }
-    });
-
-    if (elements.inputScore10) {
-      elements.inputScore10.addEventListener("input", convertScore10);
-    }
-  }
-
-  function openGpaCalcModal() {
-    if (elements.modalGpaCalc) {
-      elements.modalGpaCalc.style.display = "flex";
-      elements.modalGpaCalc.setAttribute("aria-hidden", "false");
-      calculateGpaAndScholarship();
-      convertScore10();
-    }
-  }
-
-  function closeGpaCalcModal() {
-    if (elements.modalGpaCalc) {
-      elements.modalGpaCalc.style.display = "none";
-      elements.modalGpaCalc.setAttribute("aria-hidden", "true");
-    }
-  }
-
-  function calculateGpaAndScholarship() {
-    const gpa = parseFloat(elements.inputCalcGpa?.value) || 0.0;
-    const drl = parseInt(elements.inputCalcDrl?.value, 10) || 0;
-    const credits = parseInt(elements.inputCalcCredits?.value, 10) || 0;
-    const year = parseInt(elements.selectCalcYear?.value, 10) || 1;
-    const hasFail = elements.checkHasFail ? elements.checkHasFail.checked : false;
-
-    // Evaluate Scholarship
-    let sBadgeText = "Chưa đạt";
-    let sBadgeClass = "status-none";
-    let sDetailText = "";
-
-    if (credits < 15) {
-      sBadgeText = "Không đủ điều kiện";
-      sBadgeClass = "status-none";
-      sDetailText = `Khối lượng tín chỉ (${credits} TC) chưa đạt mức tối thiểu 15 tín chỉ theo Khoản 2 Điều 12.`;
-    } else if (hasFail) {
-      sBadgeText = "Không đủ điều kiện";
-      sBadgeClass = "status-none";
-      sDetailText = `Không xét cấp học bổng do có môn điểm dưới C (D+, D, F) hoặc thi lại theo Điểm c Khoản 2 Điều 12.`;
-    } else if (gpa >= 3.60 && drl >= 90) {
-      sBadgeText = "Học bổng Xuất sắc";
-      sBadgeClass = "status-excellent";
-      sDetailText = `Đủ điều kiện xét cấp Học bổng loại Xuất sắc (Thưởng bằng 120% học phí kỳ theo Điều 13 NTU).`;
-    } else if (gpa >= 3.20 && drl >= 80) {
-      sBadgeText = "Học bổng Giỏi";
-      sBadgeClass = "status-good";
-      sDetailText = `Đủ điều kiện xét cấp Học bổng loại Giỏi (Thưởng bằng 100% học phí kỳ theo Điều 13 NTU).`;
-    } else if (gpa >= 2.50 && drl >= 80) {
-      sBadgeText = "Học bổng Khá";
-      sBadgeClass = "status-safe";
-      sDetailText = `Đủ điều kiện xét cấp Học bổng loại Khá (Thưởng bằng 80% học phí kỳ theo Điều 13 NTU).`;
-    } else {
-      sBadgeText = "Chưa đạt Học bổng";
-      sBadgeClass = "status-none";
-      sDetailText = `Cần ĐTBCHK ≥ 2.50 và Điểm rèn luyện ≥ 80 điểm để xét học bổng theo Điều 12.`;
-    }
-
-    if (elements.scholarshipBadge) {
-      elements.scholarshipBadge.textContent = sBadgeText;
-      elements.scholarshipBadge.className = `badge-status ${sBadgeClass}`;
-    }
-    if (elements.scholarshipDetail) {
-      elements.scholarshipDetail.textContent = sDetailText;
-    }
-
-    // Evaluate Academic Warning
-    let wBadgeText = "An toàn";
-    let wBadgeClass = "status-safe";
-    let wDetailText = "";
-
-    if (gpa < 1.0) {
-      wBadgeText = "Cảnh báo học vụ";
-      wBadgeClass = "status-danger";
-      wDetailText = `Cảnh báo: Điểm TBHK đạt ${gpa.toFixed(2)} (< 1.00) thuộc diện CẢNH BÁO HỌC VỤ theo Điều 7 NTU.`;
-    } else if (gpa < (1.0 + year * 0.15)) {
-      wBadgeText = "Cần nỗ lực";
-      wBadgeClass = "status-none";
-      wDetailText = `Điểm TBHK đạt ${gpa.toFixed(2)} ở mức cận an toàn cho Năm ${year}. Bạn nên học cải thiện môn điểm D.`;
-    } else {
-      wBadgeText = "Học lực An toàn";
-      wBadgeClass = "status-safe";
-      wDetailText = `Điểm TBHK đạt ${gpa.toFixed(2)} vững vàng trên ngưỡng cảnh báo học vụ.`;
-    }
-
-    if (elements.warningBadge) {
-      elements.warningBadge.textContent = wBadgeText;
-      elements.warningBadge.className = `badge-status ${wBadgeClass}`;
-    }
-    if (elements.warningDetail) {
-      elements.warningDetail.textContent = wDetailText;
-    }
-  }
-
-  function convertScore10() {
-    const s10 = parseFloat(elements.inputScore10?.value) || 0.0;
-    let gradeLetter = "F";
-    let grade4 = "0.0";
-    let rank = "Kém (Học lại)";
-    let rowId = "row-grade-f";
-
-    if (s10 >= 8.5) {
-      gradeLetter = "A"; grade4 = "4.0"; rank = "Giỏi / Xuất sắc"; rowId = "row-grade-a";
-    } else if (s10 >= 8.0) {
-      gradeLetter = "B+"; grade4 = "3.5"; rank = "Khá giỏi"; rowId = "row-grade-bp";
-    } else if (s10 >= 7.0) {
-      gradeLetter = "B"; grade4 = "3.0"; rank = "Khá"; rowId = "row-grade-b";
-    } else if (s10 >= 6.5) {
-      gradeLetter = "C+"; grade4 = "2.5"; rank = "Trung bình khá"; rowId = "row-grade-cp";
-    } else if (s10 >= 5.5) {
-      gradeLetter = "C"; grade4 = "2.0"; rank = "Trung bình"; rowId = "row-grade-c";
-    } else if (s10 >= 5.0) {
-      gradeLetter = "D+"; grade4 = "1.5"; rank = "Trung bình yếu"; rowId = "row-grade-dp";
-    } else if (s10 >= 4.0) {
-      gradeLetter = "D"; grade4 = "1.0"; rank = "Đạt (Tích lũy)"; rowId = "row-grade-d";
-    } else {
-      gradeLetter = "F"; grade4 = "0.0"; rank = "Không đạt (Học lại)"; rowId = "row-grade-f";
-    }
-
-    if (elements.convertResultBadge) {
-      elements.convertResultBadge.textContent = `Điểm ${gradeLetter} (${grade4}) - ${rank}`;
-    }
-
-    const allGradeRows = document.querySelectorAll(".mini-grade-table tbody tr");
-    allGradeRows.forEach((r) => r.classList.remove("highlight-grade-row"));
-    const targetRow = document.getElementById(rowId);
-    if (targetRow) {
-      targetRow.classList.add("highlight-grade-row");
-    }
-  }
-
-  // =========================================================================
-  // Live Camera Scanner Logic
-  // =========================================================================
-  function setupCameraScannerEvents() {
-    if (elements.btnCloseScanner) elements.btnCloseScanner.addEventListener("click", closeCameraScannerModal);
-    if (elements.modalCameraScanner) {
-      elements.modalCameraScanner.addEventListener("click", (e) => {
-        if (e.target === elements.modalCameraScanner) closeCameraScannerModal();
-      });
-    }
-
-    if (elements.btnSwitchCamera) {
-      elements.btnSwitchCamera.addEventListener("click", async () => {
-        state.cameraFacingMode = state.cameraFacingMode === "environment" ? "user" : "environment";
-        await startCameraStream();
-      });
-    }
-
-    if (elements.btnCaptureScan) elements.btnCaptureScan.addEventListener("click", handleCaptureFrame);
-    if (elements.btnRetakeScan) elements.btnRetakeScan.addEventListener("click", handleRetakeScan);
-    if (elements.btnConfirmUploadScan) elements.btnConfirmUploadScan.addEventListener("click", handleConfirmUploadScan);
-  }
-
-  async function openCameraScannerModal() {
-    if (!elements.modalCameraScanner) return;
-    elements.modalCameraScanner.style.display = "flex";
-    elements.modalCameraScanner.setAttribute("aria-hidden", "false");
-
-    if (elements.scannerViewContainer) elements.scannerViewContainer.style.display = "flex";
-    if (elements.scannerSnapshotView) elements.scannerSnapshotView.style.display = "none";
-    if (elements.btnCaptureScan) elements.btnCaptureScan.style.display = "inline-flex";
-    if (elements.btnConfirmUploadScan) elements.btnConfirmUploadScan.style.display = "none";
-
-    const dateStr = new Date().toLocaleString("vi-VN", {
-      day: "2-digit",
-      month: "2-digit",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-    });
-    if (elements.scannerDocTitle) {
-      elements.scannerDocTitle.value = `Tài liệu Scan Camera - ${dateStr}`;
-    }
-
-    await startCameraStream();
-  }
-
-  function closeCameraScannerModal() {
-    stopCameraStream();
-    if (elements.modalCameraScanner) {
-      elements.modalCameraScanner.style.display = "none";
-      elements.modalCameraScanner.setAttribute("aria-hidden", "true");
-    }
-  }
-
-  async function startCameraStream() {
-    stopCameraStream();
-
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast("Trình duyệt không hỗ trợ WebRTC Camera trực tiếp.", "error", 5000);
-      return;
-    }
-
-    try {
-      const constraints = {
-        video: {
-          facingMode: { ideal: state.cameraFacingMode || "environment" },
-          width: { ideal: 1920 },
-          height: { ideal: 1080 },
-        },
-        audio: false,
-      };
-
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia(constraints);
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-      }
-
-      state.mediaStream = stream;
-      if (elements.cameraStream) {
-        elements.cameraStream.srcObject = stream;
-        elements.cameraStream.play().catch(() => {});
-      }
-    } catch (err) {
-      showToast("Không thể mở Camera (chưa cấp quyền hoặc qua HTTP).", "error", 5000);
-    }
-  }
-
-  function stopCameraStream() {
-    if (state.mediaStream) {
-      try {
-        state.mediaStream.getTracks().forEach((track) => track.stop());
-      } catch {}
-      state.mediaStream = null;
-    }
-    if (elements.cameraStream) {
-      elements.cameraStream.srcObject = null;
-    }
-  }
-
-  function handleCaptureFrame() {
-    if (!elements.cameraStream || !elements.cameraCanvas) return;
-
-    const video = elements.cameraStream;
-    const canvas = elements.cameraCanvas;
-    const width = video.videoWidth || 1280;
-    const height = video.videoHeight || 720;
-
-    canvas.width = width;
-    canvas.height = height;
-
-    const ctx = canvas.getContext("2d");
-    ctx.drawImage(video, 0, 0, width, height);
-
-    canvas.toBlob(
-      (blob) => {
-        if (!blob) return;
-
-        state.capturedBlob = blob;
-
-        if (elements.scannerSnapshotImg) {
-          elements.scannerSnapshotImg.src = URL.createObjectURL(blob);
-        }
-        if (elements.scannerViewContainer) elements.scannerViewContainer.style.display = "none";
-        if (elements.scannerSnapshotView) elements.scannerSnapshotView.style.display = "flex";
-
-        if (elements.btnCaptureScan) elements.btnCaptureScan.style.display = "none";
-        if (elements.btnConfirmUploadScan) elements.btnConfirmUploadScan.style.display = "inline-flex";
-
-        stopCameraStream();
-        showToast("Đã chụp khung hình văn bản! Nhấn 'Nạp vào Kho Tri thức'.", "success");
-      },
-      "image/jpeg",
-      0.95
-    );
-  }
-
-  async function handleRetakeScan() {
-    state.capturedBlob = null;
-    if (elements.scannerSnapshotView) elements.scannerSnapshotView.style.display = "none";
-    if (elements.scannerViewContainer) elements.scannerViewContainer.style.display = "flex";
-    if (elements.btnConfirmUploadScan) elements.btnConfirmUploadScan.style.display = "none";
-    if (elements.btnCaptureScan) elements.btnCaptureScan.style.display = "inline-flex";
-
-    await startCameraStream();
-  }
-
-  async function handleConfirmUploadScan() {
-    if (!state.capturedBlob) return;
-
-    const title = elements.scannerDocTitle ? elements.scannerDocTitle.value.trim() : "";
-    const uploadBtn = elements.btnConfirmUploadScan;
-    uploadBtn.disabled = true;
-    uploadBtn.innerHTML = `<span>⏳ Đang nhận diện OCR...</span>`;
-
-    try {
-      showToast("Đang gửi ảnh lên máy chủ để xử lý OCR & Vector...", "info", 8000);
-      const res = await window.ApiService.scanCameraDocument(state.capturedBlob, title, state.studentId);
-      showToast(`Quét thành công! Đã trích xuất ${res.total_chunks} đoạn quy chế.`, "success", 4000);
-
-      closeCameraScannerModal();
-      await loadDocuments();
-    } catch (err) {
-      showToast(`Lỗi khi quét tài liệu: ${err.message}`, "error", 6000);
-    } finally {
-      uploadBtn.disabled = false;
-      uploadBtn.innerHTML = `<span>🚀 Nạp vào Kho Tri thức</span>`;
-    }
-  }
-
-  // =========================================================================
-  // Rename Session Modal Logic
-  // =========================================================================
-  function setupRenameSessionModalEvents() {
-    if (elements.btnCloseRename) elements.btnCloseRename.addEventListener("click", closeRenameModal);
-    if (elements.btnCancelRename) elements.btnCancelRename.addEventListener("click", closeRenameModal);
-    if (elements.modalRenameSession) {
-      elements.modalRenameSession.addEventListener("click", (e) => {
-        if (e.target === elements.modalRenameSession) closeRenameModal();
-      });
-    }
-    if (elements.btnConfirmRename) elements.btnConfirmRename.addEventListener("click", handleConfirmRenameSession);
-    if (elements.inputSessionRename) {
-      elements.inputSessionRename.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          handleConfirmRenameSession();
-        }
-      });
-    }
-  }
-
-  function openRenameModal(sessionId, currentTitle) {
-    state.renamingSessionId = sessionId;
-    if (elements.inputSessionRename) {
-      elements.inputSessionRename.value = currentTitle || "";
-    }
-    if (elements.modalRenameSession) {
-      elements.modalRenameSession.style.display = "flex";
-      elements.modalRenameSession.setAttribute("aria-hidden", "false");
-      setTimeout(() => elements.inputSessionRename?.focus(), 50);
-    }
-  }
-
-  function closeRenameModal() {
-    state.renamingSessionId = null;
-    if (elements.modalRenameSession) {
-      elements.modalRenameSession.style.display = "none";
-      elements.modalRenameSession.setAttribute("aria-hidden", "true");
-    }
-  }
-
-  async function handleConfirmRenameSession() {
-    if (!state.renamingSessionId) return;
-
-    const newTitle = elements.inputSessionRename ? elements.inputSessionRename.value.trim() : "";
-    if (!newTitle) {
-      showToast("Vui lòng nhập tiêu đề cho cuộc trò chuyện.", "info");
-      return;
-    }
-
-    try {
-      await window.ApiService.updateSession(state.renamingSessionId, { title: newTitle });
-      showToast("Đã đổi tên cuộc trò chuyện thành công.", "success", 2000);
-      closeRenameModal();
-      await loadSessionsList();
-    } catch (err) {
-      showToast(`Lỗi khi đổi tên: ${err.message}`, "error");
-    }
-  }
-
-  // =========================================================================
-  // Health Status
-  // =========================================================================
-  async function refreshHealthStatus() {
-    try {
-      const health = await window.ApiService.checkHealth();
-      if (elements.statusDot && elements.statusText) {
-        if (health.status === "healthy") {
-          elements.statusDot.className = "status-dot online";
-          elements.statusText.textContent = "Hệ thống NTU RAG sẵn sàng";
+        const res = await api.transcribeAudio(blob, `voice_query.${ext}`);
+        const text = (res?.text || "").trim();
+        if (text) {
+          const cur = dom.chatInput.value.trim();
+          dom.chatInput.value = cur ? `${cur} ${text}` : text;
+          autoResizeComposer();
+          dom.chatInput.focus();
+          showToast("Đã nhận diện giọng nói.", "success");
         } else {
-          elements.statusDot.className = "status-dot degraded";
-          elements.statusText.textContent = "Chế độ RAG suy giảm";
+          showToast("Không nhận diện được lời nói trong đoạn ghi âm.", "warning");
         }
-      }
-    } catch {
-      if (elements.statusDot && elements.statusText) {
-        elements.statusDot.className = "status-dot offline";
-        elements.statusText.textContent = "Không thể kết nối máy chủ";
-      }
-    }
-  }
-
-  // =========================================================================
-  // Lightweight Markdown Parser
-  // =========================================================================
-  function escapeHtml(unsafe) {
-    if (!unsafe) return "";
-    return unsafe
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
-  }
-
-  function formatMarkdown(text) {
-    if (!text) return "";
-
-    const lines = text.split("\n");
-    const result = [];
-    let inList = false;
-    let listType = "";
-    let inTable = false;
-    let tableRows = [];
-
-    const closeList = () => {
-      if (inList) {
-        result.push(listType === "ol" ? "</ol>" : "</ul>");
-        inList = false;
-        listType = "";
+      } catch (err) {
+        showToast(err.message || "Lỗi chuyển giọng nói thành văn bản.", "error");
+      } finally {
+        setUploadingStatus(false, "");
       }
     };
 
-    const flushTable = () => {
-      if (!inTable || tableRows.length === 0) return;
-      let tableHtml = '<div class="bot-table-wrap"><table class="bot-markdown-table">';
+    recorder.start();
+    state.isRecording = true;
+    state.recordingSeconds = 0;
+    dom.btnVoiceRecord.classList.add("is-recording");
+    dom.voiceBtnLabel.textContent = "Dừng";
+    dom.voiceTimer.textContent = "00:00";
+    dom.voiceTimer.hidden = false;
 
-      const isHeaderSep = (row) => row.every((cell) => /^:?-+:?$/.test(cell.trim()));
-      let headerRow = null;
-      let bodyRows = [];
-
-      if (tableRows.length >= 2 && isHeaderSep(tableRows[1])) {
-        headerRow = tableRows[0];
-        bodyRows = tableRows.slice(2);
-      } else {
-        bodyRows = tableRows;
+    state.recordingTimerId = setInterval(() => {
+      state.recordingSeconds += 1;
+      dom.voiceTimer.textContent = formatTimer(state.recordingSeconds);
+      if (state.recordingSeconds >= 90 && state.mediaRecorder && state.isRecording) {
+        state.mediaRecorder.stop();
       }
-
-      if (headerRow) {
-        tableHtml += "<thead><tr>";
-        for (const th of headerRow) {
-          tableHtml += `<th>${inlineFormat(th)}</th>`;
-        }
-        tableHtml += "</tr></thead>";
-      }
-
-      if (bodyRows.length > 0) {
-        tableHtml += "<tbody>";
-        for (const row of bodyRows) {
-          tableHtml += "<tr>";
-          for (const td of row) {
-            tableHtml += `<td>${inlineFormat(td)}</td>`;
-          }
-          tableHtml += "</tr>";
-        }
-        tableHtml += "</tbody>";
-      }
-
-      tableHtml += "</table></div>";
-      result.push(tableHtml);
-      inTable = false;
-      tableRows = [];
-    };
-
-    const inlineFormat = (str) => {
-      if (!str) return "";
-      let s = escapeHtml(str);
-      s = s.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
-      s = s.replace(/\*(.*?)\*/g, "<em>$1</em>");
-      s = s.replace(/`([^`]+)`/g, '<code class="badge-legal">$1</code>');
-      s = s.replace(/\b(Điều\s+\d+[\.:]?)/gi, '<span class="badge-legal">$1</span>');
-      s = s.replace(/\b(Khoản\s+\d+[\.:]?)/gi, '<span class="badge-legal">$1</span>');
-      s = s.replace(
-        /\[([^\]]+)\]\(([^)]+)\)/g,
-        '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:#60a5fa;text-decoration:underline;">$1</a>'
-      );
-      return s;
-    };
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim();
-
-      if (line.startsWith("|") && line.endsWith("|")) {
-        closeList();
-        inTable = true;
-        const cells = line.slice(1, -1).split("|").map((c) => c.trim());
-        tableRows.push(cells);
-        continue;
-      } else if (inTable) {
-        flushTable();
-      }
-
-      if (/^(\*{3,}|-{3,}|_{3,})$/.test(line)) {
-        closeList();
-        result.push('<hr style="border:none;border-top:1px solid rgba(255,255,255,0.08);margin:14px 0;">');
-        continue;
-      }
-
-      if (line.startsWith("### ")) {
-        closeList();
-        result.push(`<h3 style="font-size:1.05rem;font-weight:600;color:#fff;margin:12px 0 6px;">${inlineFormat(line.slice(4))}</h3>`);
-        continue;
-      }
-      if (line.startsWith("## ") || line.startsWith("# ")) {
-        closeList();
-        result.push(`<h2 style="font-size:1.15rem;font-weight:600;color:#fff;margin:14px 0 8px;">${inlineFormat(line.replace(/^#+\s*/, ""))}</h2>`);
-        continue;
-      }
-
-      const olMatch = line.match(/^(\d+)\.\s+(.*)$/);
-      if (olMatch) {
-        if (!inList || listType !== "ol") {
-          closeList();
-          result.push('<ol class="bot-ol">');
-          inList = true;
-          listType = "ol";
-        }
-        result.push(`<li>${inlineFormat(olMatch[2])}</li>`);
-        continue;
-      }
-
-      const ulMatch = line.match(/^[-*]\s+(.*)$/);
-      if (ulMatch) {
-        if (!inList || listType !== "ul") {
-          closeList();
-          result.push('<ul class="bot-ul">');
-          inList = true;
-          listType = "ul";
-        }
-        result.push(`<li>${inlineFormat(ulMatch[1])}</li>`);
-        continue;
-      }
-
-      closeList();
-      if (!line) continue;
-
-      if (line.startsWith("&gt; ") || line.startsWith("> ")) {
-        const quoteText = line.replace(/^(&gt;|>)\s+/, "");
-        result.push(`<blockquote style="border-left:3px solid #38bdf8;padding-left:12px;color:#c4c7c5;margin:8px 0;">${inlineFormat(quoteText)}</blockquote>`);
-        continue;
-      }
-
-      result.push(`<p>${inlineFormat(line)}</p>`);
-    }
-
-    closeList();
-    if (inTable) flushTable();
-
-    return result.join("");
+    }, 1000);
+  } catch (err) {
+    stopRecordingStreams();
+    showToast("Không thể truy cập microphone. Hãy kiểm tra quyền trình duyệt.", "error");
   }
+}
 
-  // =========================================================================
-  // MODAL 6: Custom UI Confirmation for Deleting History (No window.confirm)
-  // =========================================================================
-  function setupConfirmDeleteModalEvents() {
-    if (elements.btnCancelDeleteHistory) {
-      elements.btnCancelDeleteHistory.addEventListener("click", closeConfirmDeleteModal);
-    }
-    if (elements.btnConfirmDeleteHistory) {
-      elements.btnConfirmDeleteHistory.addEventListener("click", handleConfirmDeleteHistory);
-    }
-    const modalDelete = elements.modalConfirmDelete || document.getElementById("modal-history-action");
-    if (modalDelete) {
-      modalDelete.addEventListener("click", (e) => {
-        if (e.target === modalDelete) closeConfirmDeleteModal();
-      });
+/* ==========================================================================
+   Quick GPA Calculator Modal (/api/v1/chat/gpa-config)
+   ========================================================================== */
+
+function getFallbackGpaConfig() {
+  return {
+    process_weight: 40,
+    final_weight: 60,
+    grade_scale: [
+      { grade: "A", min_score10: 8.5, max_score10: 10.0, gpa4: 4.0, label: "Giỏi / Xuất sắc" },
+      { grade: "B+", min_score10: 8.0, max_score10: 8.4, gpa4: 3.5, label: "Khá giỏi" },
+      { grade: "B", min_score10: 7.0, max_score10: 7.9, gpa4: 3.0, label: "Khá" },
+      { grade: "C+", min_score10: 6.5, max_score10: 6.9, gpa4: 2.5, label: "Trung bình khá" },
+      { grade: "C", min_score10: 5.5, max_score10: 6.4, gpa4: 2.0, label: "Trung bình" },
+      { grade: "D+", min_score10: 5.0, max_score10: 5.4, gpa4: 1.5, label: "Trung bình yếu" },
+      { grade: "D", min_score10: 4.0, max_score10: 4.9, gpa4: 1.0, label: "Yếu (Đạt)" },
+      { grade: "F", min_score10: 0.0, max_score10: 3.9, gpa4: 0.0, label: "Kém (Học lại)" },
+    ],
+    scholarship_rules: {
+      min_credits: 15,
+      xuat_sac_gpa: 3.6,
+      xuat_sac_drl: 90,
+      xuat_sac_reward: "120% học phí",
+      gioi_gpa: 3.2,
+      gioi_drl: 80,
+      gioi_reward: "100% học phí",
+      kha_gpa: 2.5,
+      kha_drl: 80,
+      kha_reward: "80% học phí",
+      trung_binh_gpa: 2.0,
+      warning_gpa_sem1: 0.8,
+      warning_gpa_next: 1.0,
+      warning_max_f_credits: 24,
+    },
+  };
+}
+
+function mapScore10ToGrade(score10, gradeScale) {
+  const rounded = Math.round(Math.min(10, Math.max(0, score10)) * 10) / 10;
+  const sorted = [...gradeScale].sort((a, b) => b.min_score10 - a.min_score10);
+  for (const item of sorted) {
+    if (rounded >= Number(item.min_score10)) {
+      return { rounded, item };
     }
   }
+  const last = sorted[sorted.length - 1] || { grade: "F", gpa4: 0.0, label: "Kém" };
+  return { rounded, item: last };
+}
 
-  function openConfirmDeleteModal(sessionId, sessionTitle) {
-    state.deletingSessionId = sessionId;
-    state.deletingSessionName = sessionTitle || "Cuộc trò chuyện";
-    if (elements.confirmDeleteSessionName) {
-      elements.confirmDeleteSessionName.textContent = state.deletingSessionName;
-    }
-    const modalDelete = elements.modalConfirmDelete || document.getElementById("modal-history-action");
-    if (modalDelete) {
-      modalDelete.style.display = "flex";
-      modalDelete.setAttribute("aria-hidden", "false");
-    }
+function renderGpaConfigMeta() {
+  const cfg = state.gpaConfig || getFallbackGpaConfig();
+  dom.gpaFormulaBadge.textContent = `Trọng số: ${cfg.process_weight}% QT · ${cfg.final_weight}% Thi`;
+
+  dom.gpaScaleBody.innerHTML = "";
+  for (const g of cfg.grade_scale || []) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><strong>${escapeHtml(g.grade)}</strong></td>
+      <td class="mono-num">${Number(g.min_score10).toFixed(1)} – ${Number(g.max_score10).toFixed(1)}</td>
+      <td class="mono-num">${Number(g.gpa4).toFixed(1)}</td>
+      <td>${escapeHtml(g.label)}</td>
+    `;
+    dom.gpaScaleBody.appendChild(tr);
   }
+}
 
-  function closeConfirmDeleteModal() {
-    state.deletingSessionId = null;
-    state.deletingSessionName = "";
-    const modalDelete = elements.modalConfirmDelete || document.getElementById("modal-history-action");
-    if (modalDelete) {
-      modalDelete.style.display = "none";
-      modalDelete.setAttribute("aria-hidden", "true");
-    }
-  }
+function addGpaRow(preset = { name: "", credits: 3, qt: "", thi: "" }) {
+  const row = document.createElement("div");
+  row.className = "gpa-row-grid";
+  row.innerHTML = `
+    <input type="text" class="form-input gpa-row-name" placeholder="Tên học phần" value="${escapeHtml(preset.name)}" />
+    <input type="number" class="form-input mono-num gpa-row-credits" min="1" max="15" step="1" placeholder="TC" value="${escapeHtml(preset.credits)}" />
+    <input type="number" class="form-input mono-num gpa-row-qt" min="0" max="10" step="0.1" placeholder="Đ.QT" value="${escapeHtml(preset.qt)}" />
+    <input type="number" class="form-input mono-num gpa-row-thi" min="0" max="10" step="0.1" placeholder="Đ.Thi" value="${escapeHtml(preset.thi)}" />
+    <span class="badge badge-neutral mono-num gpa-row-result">-</span>
+    <button type="button" class="icon-btn" data-gpa-remove="1" title="Xóa học phần" aria-label="Xóa học phần">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+  `;
+  dom.gpaRows.appendChild(row);
+}
 
-  async function handleConfirmDeleteHistory() {
-    if (!state.deletingSessionId) return;
-    const targetId = state.deletingSessionId;
-    closeConfirmDeleteModal();
+function recalculateGpa() {
+  const cfg = state.gpaConfig || getFallbackGpaConfig();
+  const wQt = Number(cfg.process_weight ?? 40) / 100;
+  const wThi = Number(cfg.final_weight ?? 60) / 100;
+  const rules = cfg.scholarship_rules || getFallbackGpaConfig().scholarship_rules;
 
-    try {
-      await window.ApiService.deleteChatHistory(targetId);
-      showToast("Đã xóa vĩnh viễn cuộc trò chuyện.", "info", 2000);
+  let totalCredits = 0;
+  let weighted10 = 0;
+  let weighted4 = 0;
+  let fCredits = 0;
+  let hasBelowC = false;
 
-      if (state.sessionId === targetId) {
-        startNewChatSession(false);
+  dom.gpaRows.querySelectorAll(".gpa-row-grid").forEach((row) => {
+    const credits = parseFloat(row.querySelector(".gpa-row-credits")?.value || "");
+    const qt = parseFloat(row.querySelector(".gpa-row-qt")?.value || "");
+    const thi = parseFloat(row.querySelector(".gpa-row-thi")?.value || "");
+    const badge = row.querySelector(".gpa-row-result");
+
+    if (!Number.isFinite(credits) || credits <= 0 || !Number.isFinite(qt) || !Number.isFinite(thi)) {
+      if (badge) {
+        badge.textContent = "-";
+        badge.className = "badge badge-neutral mono-num gpa-row-result";
       }
-      await loadSessionsList();
-    } catch (err) {
-      showToast(`Lỗi khi xóa cuộc trò chuyện: ${err.message}`, "error");
-    }
-  }
-
-  // =========================================================================
-  // MODAL 7: View Student Document Extracted Content (GET /detail)
-  // =========================================================================
-  function setupDocContentModalEvents() {
-    if (elements.btnCloseDocContent) elements.btnCloseDocContent.addEventListener("click", closeDocContentModal);
-    if (elements.btnCloseDocContentFooter) elements.btnCloseDocContentFooter.addEventListener("click", closeDocContentModal);
-    if (elements.modalDocContent) {
-      elements.modalDocContent.addEventListener("click", (e) => {
-        if (e.target === elements.modalDocContent) closeDocContentModal();
-      });
-    }
-  }
-
-  async function openDocContentModal(docId, docTitle, filename) {
-    if (!elements.modalDocContent) return;
-    elements.modalDocContent.style.display = "flex";
-    elements.modalDocContent.setAttribute("aria-hidden", "false");
-
-    if (elements.docContentModalTitle) {
-      elements.docContentModalTitle.textContent = docTitle || "Chi tiết tài liệu sinh viên";
-    }
-    if (elements.docContentModalMeta) {
-      elements.docContentModalMeta.textContent = `Tệp: ${filename || docId} • Đang tải nội dung văn bản...`;
-    }
-    if (elements.docContentTextBox) {
-      elements.docContentTextBox.textContent = "⏳ Đang kết xuất toàn bộ nội dung văn bản đã trích xuất...";
-    }
-
-    try {
-      const detail = await window.ApiService.getDocumentDetail(docId);
-      if (elements.docContentModalTitle) {
-        elements.docContentModalTitle.textContent = detail.title || docTitle || "Chi tiết tài liệu";
-      }
-      if (elements.docContentModalMeta) {
-        elements.docContentModalMeta.textContent = `Tệp: ${detail.filename || filename || "Tài liệu"} • ${detail.total_chunks || 0} đoạn trích • ${detail.char_count || 0} ký tự`;
-      }
-      if (elements.docContentTextBox) {
-        elements.docContentTextBox.textContent = detail.content || "(Tài liệu trống hoặc chưa có nội dung văn bản)";
-      }
-    } catch (err) {
-      if (elements.docContentTextBox) {
-        elements.docContentTextBox.textContent = `Lỗi trích xuất: ${err.message}`;
-      }
-      showToast(`Không thể tải nội dung tài liệu: ${err.message}`, "error");
-    }
-  }
-
-  function closeDocContentModal() {
-    if (elements.modalDocContent) {
-      elements.modalDocContent.style.display = "none";
-      elements.modalDocContent.setAttribute("aria-hidden", "true");
-    }
-  }
-
-  // =========================================================================
-  // MODAL 8: Student Settings & Profile (MSSV, TTS Speed, Clear All History)
-  // =========================================================================
-  function initStudentSettings() {
-    state.studentId = localStorage.getItem("ntu_student_id") || "";
-    state.ttsSpeed = parseFloat(localStorage.getItem("ntu_tts_speed") || "1.0");
-
-    if (elements.inputStudentMssv) {
-      elements.inputStudentMssv.value = state.studentId;
-    }
-    if (elements.rangeTtsSpeed) {
-      elements.rangeTtsSpeed.value = state.ttsSpeed;
-    }
-    if (elements.ttsSpeedLabel) {
-      elements.ttsSpeedLabel.textContent = `${state.ttsSpeed.toFixed(1)}x`;
-    }
-    if (window.VoiceManager && typeof window.VoiceManager.setSpeechRate === "function") {
-      window.VoiceManager.setSpeechRate(state.ttsSpeed);
-    }
-  }
-
-  function setupStudentSettingsModalEvents() {
-    if (elements.btnCloseStudentSettings) elements.btnCloseStudentSettings.addEventListener("click", closeStudentSettingsModal);
-    if (elements.btnCloseSettingsFooter) elements.btnCloseSettingsFooter.addEventListener("click", closeStudentSettingsModal);
-    if (elements.modalStudentSettings) {
-      elements.modalStudentSettings.addEventListener("click", (e) => {
-        if (e.target === elements.modalStudentSettings) closeStudentSettingsModal();
-      });
-    }
-
-    // Save MSSV
-    if (elements.btnSaveMssv && elements.inputStudentMssv) {
-      elements.btnSaveMssv.addEventListener("click", () => {
-        const val = elements.inputStudentMssv.value.trim();
-        state.studentId = val;
-        localStorage.setItem("ntu_student_id", val);
-        showToast(val ? `Đã lưu MSSV: ${val}` : "Đã xóa MSSV (chế độ ẩn danh).", "success", 2500);
-        // Reload conversations and documents isolated for this student
-        loadSessionsList();
-        loadDocuments();
-      });
-
-      elements.inputStudentMssv.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          elements.btnSaveMssv.click();
-        }
-      });
-    }
-
-    // Adjust TTS Speed Slider
-    if (elements.rangeTtsSpeed) {
-      elements.rangeTtsSpeed.addEventListener("input", (e) => {
-        const speed = parseFloat(e.target.value) || 1.0;
-        state.ttsSpeed = speed;
-        localStorage.setItem("ntu_tts_speed", speed.toString());
-        if (elements.ttsSpeedLabel) {
-          elements.ttsSpeedLabel.textContent = `${speed.toFixed(1)}x`;
-        }
-        if (window.VoiceManager && typeof window.VoiceManager.setSpeechRate === "function") {
-          window.VoiceManager.setSpeechRate(speed);
-        }
-      });
-    }
-
-    // Clear All Personal History
-    if (elements.btnClearAllHistory) {
-      elements.btnClearAllHistory.addEventListener("click", async () => {
-        try {
-          elements.btnClearAllHistory.disabled = true;
-          elements.btnClearAllHistory.textContent = "⏳ Đang xóa toàn bộ...";
-          await window.ApiService.clearAllSessions(state.studentId);
-          showToast("Đã xóa toàn bộ lịch sử cá nhân.", "success", 3000);
-          startNewChatSession(false);
-          await loadSessionsList();
-          closeStudentSettingsModal();
-        } catch (err) {
-          showToast(`Lỗi khi xóa lịch sử: ${err.message}`, "error");
-        } finally {
-          if (elements.btnClearAllHistory) {
-            elements.btnClearAllHistory.disabled = false;
-            elements.btnClearAllHistory.textContent = "Xóa toàn bộ lịch sử trò chuyện";
-          }
-        }
-      });
-    }
-  }
-
-  function openStudentSettingsModal() {
-    if (!elements.modalStudentSettings) return;
-    if (elements.inputStudentMssv) {
-      elements.inputStudentMssv.value = state.studentId || "";
-    }
-    if (elements.rangeTtsSpeed) {
-      elements.rangeTtsSpeed.value = state.ttsSpeed || 1.0;
-    }
-    if (elements.ttsSpeedLabel) {
-      elements.ttsSpeedLabel.textContent = `${(state.ttsSpeed || 1.0).toFixed(1)}x`;
-    }
-    elements.modalStudentSettings.style.display = "flex";
-    elements.modalStudentSettings.setAttribute("aria-hidden", "false");
-  }
-
-  function closeStudentSettingsModal() {
-    if (elements.modalStudentSettings) {
-      elements.modalStudentSettings.style.display = "none";
-      elements.modalStudentSettings.setAttribute("aria-hidden", "true");
-    }
-  }
-
-  // =========================================================================
-  // MODAL 9: Rename Student Document (PATCH /documents/{doc_id})
-  // =========================================================================
-  function setupDocRenameModalEvents() {
-    if (elements.btnCloseRenameDoc) elements.btnCloseRenameDoc.addEventListener("click", closeDocRenameModal);
-    if (elements.btnCancelRenameDoc) elements.btnCancelRenameDoc.addEventListener("click", closeDocRenameModal);
-    if (elements.modalRenameDoc) {
-      elements.modalRenameDoc.addEventListener("click", (e) => {
-        if (e.target === elements.modalRenameDoc) closeDocRenameModal();
-      });
-    }
-    if (elements.btnConfirmRenameDoc) elements.btnConfirmRenameDoc.addEventListener("click", handleConfirmRenameDoc);
-    if (elements.inputDocRename) {
-      elements.inputDocRename.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          handleConfirmRenameDoc();
-        }
-      });
-    }
-  }
-
-  function openDocRenameModal(docId, currentTitle) {
-    state.renamingDocId = docId;
-    if (elements.inputDocRename) {
-      elements.inputDocRename.value = currentTitle || "";
-    }
-    if (elements.modalRenameDoc) {
-      elements.modalRenameDoc.style.display = "flex";
-      elements.modalRenameDoc.setAttribute("aria-hidden", "false");
-      setTimeout(() => elements.inputDocRename?.focus(), 50);
-    }
-  }
-
-  function closeDocRenameModal() {
-    state.renamingDocId = null;
-    if (elements.modalRenameDoc) {
-      elements.modalRenameDoc.style.display = "none";
-      elements.modalRenameDoc.setAttribute("aria-hidden", "true");
-    }
-  }
-
-  async function handleConfirmRenameDoc() {
-    if (!state.renamingDocId) return;
-    const newTitle = elements.inputDocRename ? elements.inputDocRename.value.trim() : "";
-    if (!newTitle) {
-      showToast("Vui lòng nhập tiêu đề cho tài liệu.", "info");
       return;
     }
 
+    const safeQt = Math.min(10, Math.max(0, qt));
+    const safeThi = Math.min(10, Math.max(0, thi));
+    const score10 = safeQt * wQt + safeThi * wThi;
+    const { rounded, item } = mapScore10ToGrade(score10, cfg.grade_scale || []);
+
+    totalCredits += credits;
+    weighted10 += rounded * credits;
+    weighted4 += Number(item.gpa4) * credits;
+
+    if (Number(item.gpa4) < 2.0) {
+      hasBelowC = true;
+    }
+    if (String(item.grade).toUpperCase() === "F") {
+      fCredits += credits;
+    }
+
+    if (badge) {
+      badge.textContent = `${item.grade} (${rounded.toFixed(1)})`;
+      if (item.grade === "F") {
+        badge.className = "badge badge-red mono-num gpa-row-result";
+      } else if (Number(item.gpa4) >= 3.0) {
+        badge.className = "badge badge-blue mono-num gpa-row-result";
+      } else {
+        badge.className = "badge badge-neutral mono-num gpa-row-result";
+      }
+    }
+  });
+
+  const gpa4 = totalCredits > 0 ? weighted4 / totalCredits : 0;
+  const gpa10 = totalCredits > 0 ? weighted10 / totalCredits : 0;
+
+  animateCounter(dom.gpaVal4, Number(gpa4.toFixed(2)), "", 2);
+  animateCounter(dom.gpaVal10, Number(gpa10.toFixed(2)), "", 2);
+  animateCounter(dom.gpaValCredits, totalCredits, "", 0);
+
+  let rankText = "Chưa có dữ liệu";
+  if (totalCredits > 0) {
+    if (gpa4 >= rules.xuat_sac_gpa) rankText = "Xuất sắc";
+    else if (gpa4 >= rules.gioi_gpa) rankText = "Giỏi";
+    else if (gpa4 >= rules.kha_gpa) rankText = "Khá";
+    else if (gpa4 >= rules.trung_binh_gpa) rankText = "Trung bình";
+    else rankText = "Yếu / Kém";
+  }
+  dom.gpaValRank.textContent = rankText;
+
+  const drl = parseFloat(dom.gpaDrlInput.value || "0");
+  const isSem1 = Boolean(dom.gpaSem1Check.checked);
+  const warnThreshold = isSem1 ? Number(rules.warning_gpa_sem1) : Number(rules.warning_gpa_next);
+
+  dom.gpaStandingBox.className = "gpa-standing-box";
+  if (totalCredits === 0) {
+    dom.gpaStandingBox.textContent = "Nhập điểm quá trình, điểm cuối kỳ và số tín chỉ để tính GPA và xét học bổng KKHT.";
+    return;
+  }
+
+  if (gpa4 < warnThreshold || fCredits > Number(rules.warning_max_f_credits)) {
+    dom.gpaStandingBox.classList.add("is-warning");
+    dom.gpaStandingBox.textContent = `Cảnh báo học vụ: GPA ${gpa4.toFixed(2)} thấp hơn ngưỡng ${warnThreshold.toFixed(2)} (hoặc tổng tín chỉ F vượt ${rules.warning_max_f_credits} TC).`;
+    return;
+  }
+
+  if (totalCredits < Number(rules.min_credits)) {
+    dom.gpaStandingBox.textContent = `Chưa đủ ${rules.min_credits} tín chỉ trong kỳ để xét học bổng KKHT (hiện có ${totalCredits} TC).`;
+    return;
+  }
+
+  if (hasBelowC) {
+    dom.gpaStandingBox.textContent = "Chưa đủ điều kiện xét học bổng KKHT do có học phần dưới điểm C (D+, D hoặc F).";
+    return;
+  }
+
+  if (gpa4 >= Number(rules.xuat_sac_gpa) && drl >= Number(rules.xuat_sac_drl)) {
+    dom.gpaStandingBox.classList.add("is-success");
+    dom.gpaStandingBox.textContent = `Đủ điều kiện Học bổng Xuất sắc (${rules.xuat_sac_reward}) — GPA ≥ ${rules.xuat_sac_gpa} và ĐRL ≥ ${rules.xuat_sac_drl}.`;
+  } else if (gpa4 >= Number(rules.gioi_gpa) && drl >= Number(rules.gioi_drl)) {
+    dom.gpaStandingBox.classList.add("is-success");
+    dom.gpaStandingBox.textContent = `Đủ điều kiện Học bổng Giỏi (${rules.gioi_reward}) — GPA ≥ ${rules.gioi_gpa} và ĐRL ≥ ${rules.gioi_drl}.`;
+  } else if (gpa4 >= Number(rules.kha_gpa) && drl >= Number(rules.kha_drl)) {
+    dom.gpaStandingBox.classList.add("is-success");
+    dom.gpaStandingBox.textContent = `Đủ điều kiện Học bổng Khá (${rules.kha_reward}) — GPA ≥ ${rules.kha_gpa} và ĐRL ≥ ${rules.kha_drl}.`;
+  } else {
+    dom.gpaStandingBox.textContent = `Không thuộc diện cảnh báo học vụ. Cần GPA ≥ ${rules.kha_gpa} và ĐRL ≥ ${rules.kha_drl} để xét học bổng Khá.`;
+  }
+}
+
+async function openGpaModal() {
+  openModal("modal-gpa");
+
+  if (!state.gpaConfig) {
     try {
-      await window.ApiService.updateDocumentTitle(state.renamingDocId, newTitle);
-      showToast("Đã đổi tên tài liệu thành công.", "success", 2000);
-      closeDocRenameModal();
-      await loadDocuments();
-    } catch (err) {
-      showToast(`Lỗi khi đổi tên tài liệu: ${err.message}`, "error");
+      state.gpaConfig = await api.getGpaConfig();
+    } catch {
+      state.gpaConfig = getFallbackGpaConfig();
+      showToast("Đang dùng công thức GPA chuẩn NTU mặc định.", "warning");
     }
   }
-});
+  renderGpaConfigMeta();
+
+  if (dom.gpaRows.children.length === 0) {
+    addGpaRow({ name: "Lập trình Python", credits: 3, qt: 8.5, thi: 8.8 });
+    addGpaRow({ name: "Cơ sở dữ liệu", credits: 4, qt: 8.0, thi: 8.2 });
+    addGpaRow({ name: "Mạng máy tính", credits: 3, qt: 7.5, thi: 8.0 });
+  }
+  recalculateGpa();
+}
+
+function fillSampleGpaRows() {
+  dom.gpaRows.innerHTML = "";
+  const samples = [
+    { name: "Trí tuệ Nhân tạo", credits: 4, qt: 9.0, thi: 9.2 },
+    { name: "Phát triển Ứng dụng Web", credits: 4, qt: 8.5, thi: 8.7 },
+    { name: "Cấu trúc Dữ liệu & Giải thuật", credits: 4, qt: 8.2, thi: 8.5 },
+    { name: "Tiếng Anh Chuyên ngành", credits: 3, qt: 8.0, thi: 8.6 },
+  ];
+  samples.forEach((s) => addGpaRow(s));
+  dom.gpaDrlInput.value = "92";
+  dom.gpaSem1Check.checked = false;
+  recalculateGpa();
+}
+
+/* ==========================================================================
+   DOM Binding & Initialization
+   ========================================================================== */
+
+function cacheDomElements() {
+  dom.appShell = document.getElementById("app-shell");
+  dom.sidebarBackdrop = document.getElementById("sidebar-backdrop");
+  dom.sidebar = document.getElementById("sidebar");
+  dom.btnSidebarToggle = document.getElementById("btn-sidebar-toggle");
+  dom.btnSidebarClose = document.getElementById("btn-sidebar-close");
+  dom.btnNewSession = document.getElementById("btn-new-session");
+  dom.sidebarTabs = document.getElementById("sidebar-tabs");
+  dom.sidebarTabPill = document.getElementById("sidebar-tab-pill");
+  dom.trashActionsBar = document.getElementById("trash-actions-bar");
+  dom.btnEmptyTrash = document.getElementById("btn-empty-trash");
+  dom.sessionList = document.getElementById("session-list");
+
+  dom.btnOpenGpa = document.getElementById("btn-open-gpa");
+  dom.btnOpenMyDocs = document.getElementById("btn-open-my-docs");
+  dom.btnExportJson = document.getElementById("btn-export-json");
+  dom.btnImportJson = document.getElementById("btn-import-json");
+  dom.importJsonInput = document.getElementById("import-json-input");
+
+  dom.btnOpenLogin = document.getElementById("btn-open-login");
+  dom.profileAvatar = document.getElementById("profile-avatar");
+  dom.profileName = document.getElementById("profile-name");
+  dom.profileSub = document.getElementById("profile-sub");
+  dom.btnStudentLogout = document.getElementById("btn-student-logout");
+
+  dom.chatSessionTitle = document.getElementById("chat-session-title");
+  dom.modeTabs = document.getElementById("mode-tabs");
+  dom.modeTabPill = document.getElementById("mode-tab-pill");
+  dom.btnExportWord = document.getElementById("btn-export-word");
+
+  dom.chatViewport = document.getElementById("chat-viewport");
+  dom.emptyState = document.getElementById("empty-state");
+  dom.emptyGreeting = document.getElementById("empty-greeting");
+  dom.emptyModeDesc = document.getElementById("empty-mode-desc");
+  dom.suggestionGrid = document.getElementById("suggestion-grid");
+  dom.messagesList = document.getElementById("messages-list");
+
+  dom.activeDocsBar = document.getElementById("active-docs-bar");
+  dom.chatInput = document.getElementById("chat-input");
+  dom.btnAttachFile = document.getElementById("btn-attach-file");
+  dom.fileUploadInput = document.getElementById("file-upload-input");
+  dom.btnScanOcr = document.getElementById("btn-scan-ocr");
+  dom.cameraOcrInput = document.getElementById("camera-ocr-input");
+  dom.btnVoiceRecord = document.getElementById("btn-voice-record");
+  dom.voiceBtnLabel = document.getElementById("voice-btn-label");
+  dom.voiceTimer = document.getElementById("voice-timer");
+  dom.composerStatus = document.getElementById("composer-status");
+  dom.btnSendOrStop = document.getElementById("btn-send-or-stop");
+  dom.iconSend = document.getElementById("icon-send");
+  dom.iconStop = document.getElementById("icon-stop");
+
+  dom.formStudentLogin = document.getElementById("form-student-login");
+  dom.studentLoginError = document.getElementById("student-login-error");
+  dom.studentLoginErrorText = document.getElementById("student-login-error-text");
+  dom.loginContextNotice = document.getElementById("login-context-notice");
+  dom.loginContextText = document.getElementById("login-context-text");
+  dom.inputStudentId = document.getElementById("input-student-id");
+  dom.inputStudentPin = document.getElementById("input-student-pin");
+  dom.btnToggleStudentPin = document.getElementById("btn-toggle-student-pin");
+  dom.inputStudentName = document.getElementById("input-student-name");
+  dom.inputStudentFaculty = document.getElementById("input-student-faculty");
+  dom.btnSubmitLogin = document.getElementById("btn-submit-login");
+
+  dom.gpaFormulaBadge = document.getElementById("gpa-formula-badge");
+  dom.btnGpaSample = document.getElementById("btn-gpa-sample");
+  dom.btnGpaAddRow = document.getElementById("btn-gpa-add-row");
+  dom.gpaVal4 = document.getElementById("gpa-val-4");
+  dom.gpaVal10 = document.getElementById("gpa-val-10");
+  dom.gpaValCredits = document.getElementById("gpa-val-credits");
+  dom.gpaValRank = document.getElementById("gpa-val-rank");
+  dom.gpaStandingBox = document.getElementById("gpa-standing-box");
+  dom.gpaDrlInput = document.getElementById("gpa-drl-input");
+  dom.gpaSem1Check = document.getElementById("gpa-sem1-check");
+  dom.gpaRows = document.getElementById("gpa-rows");
+  dom.gpaScaleBody = document.getElementById("gpa-scale-body");
+
+  dom.docDetailTitle = document.getElementById("modal-doc-detail-title");
+  dom.docDetailScopeBadge = document.getElementById("doc-detail-scope-badge");
+  dom.docDetailFilename = document.getElementById("doc-detail-filename");
+  dom.docDetailChunks = document.getElementById("doc-detail-chunks");
+  dom.docDetailExcerptBox = document.getElementById("doc-detail-excerpt-box");
+  dom.docDetailExcerptText = document.getElementById("doc-detail-excerpt-text");
+  dom.docDetailContent = document.getElementById("doc-detail-content");
+  dom.docDetailFileLink = document.getElementById("doc-detail-file-link");
+
+  dom.myDocsList = document.getElementById("my-docs-list");
+
+  dom.confirmTitle = document.getElementById("confirm-title");
+  dom.confirmMessage = document.getElementById("confirm-message");
+  dom.btnConfirmOk = document.getElementById("btn-confirm-ok");
+  dom.toastContainer = document.getElementById("toast-container");
+}
+
+function bindEvents() {
+  dom.btnSidebarToggle.addEventListener("click", toggleSidebar);
+  dom.btnSidebarClose.addEventListener("click", toggleSidebar);
+  dom.sidebarBackdrop.addEventListener("click", closeMobileSidebar);
+
+  dom.btnNewSession.addEventListener("click", () => startNewSession());
+
+  dom.sidebarTabs.addEventListener("click", (e) => {
+    const btn = e.target.closest(".sidebar-tab-btn");
+    if (!btn) return;
+    setSidebarTab(btn.dataset.status, true);
+  });
+
+  dom.btnEmptyTrash.addEventListener("click", handleEmptyTrash);
+  dom.sessionList.addEventListener("click", handleSessionListClick);
+  dom.sessionList.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && e.target.classList.contains("session-item")) {
+      handleSessionListClick(e);
+    }
+  });
+
+  dom.modeTabs.addEventListener("click", (e) => {
+    const btn = e.target.closest(".mode-tab-btn");
+    if (!btn) return;
+    setSearchMode(btn.dataset.mode, true);
+  });
+
+  dom.btnExportWord.addEventListener("click", handleExportWord);
+  dom.btnOpenGpa.addEventListener("click", openGpaModal);
+  dom.btnOpenMyDocs.addEventListener("click", openMyDocsModal);
+  dom.btnExportJson.addEventListener("click", handleExportJson);
+  dom.btnImportJson.addEventListener("click", () => dom.importJsonInput.click());
+  dom.importJsonInput.addEventListener("change", handleImportJsonFile);
+
+  dom.btnOpenLogin.addEventListener("click", () => openStudentLoginModal());
+  dom.btnStudentLogout.addEventListener("click", handleStudentLogout);
+  dom.formStudentLogin.addEventListener("submit", handleStudentLoginSubmit);
+  dom.btnToggleStudentPin?.addEventListener("click", () => {
+    if (!dom.inputStudentPin) return;
+    const isPwd = dom.inputStudentPin.type === "password";
+    dom.inputStudentPin.type = isPwd ? "text" : "password";
+    dom.inputStudentPin.focus();
+  });
+
+  dom.suggestionGrid.addEventListener("click", (e) => {
+    const card = e.target.closest(".suggestion-card");
+    if (!card || !card.dataset.prompt) return;
+    dom.chatInput.value = card.dataset.prompt;
+    autoResizeComposer();
+    handleSendOrStop();
+  });
+
+  dom.messagesList.addEventListener("click", handleMessageActionClick);
+  dom.activeDocsBar.addEventListener("click", handleActiveDocsClick);
+
+  dom.chatInput.addEventListener("input", autoResizeComposer);
+  dom.chatInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      handleSendOrStop();
+    }
+  });
+
+  dom.btnSendOrStop.addEventListener("click", handleSendOrStop);
+
+  dom.btnAttachFile.addEventListener("click", () => {
+    if (!state.student) {
+      openStudentLoginModal(
+        "Vui lòng nhập MSSV để gắn quyền sở hữu và lưu trữ tài liệu tải lên của riêng bạn.",
+        "upload"
+      );
+      return;
+    }
+    dom.fileUploadInput.click();
+  });
+
+  dom.fileUploadInput.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) handleFileUpload(file, false);
+  });
+
+  dom.btnScanOcr.addEventListener("click", () => {
+    if (!state.student) {
+      openStudentLoginModal(
+        "Vui lòng nhập MSSV trước khi quét ảnh OCR vào kho tài liệu cá nhân.",
+        "camera"
+      );
+      return;
+    }
+    dom.cameraOcrInput.click();
+  });
+
+  dom.cameraOcrInput.addEventListener("change", (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) handleFileUpload(file, true);
+  });
+
+  dom.btnVoiceRecord.addEventListener("click", handleVoiceToggle);
+
+  dom.btnGpaAddRow.addEventListener("click", () => {
+    addGpaRow();
+    recalculateGpa();
+  });
+  dom.btnGpaSample.addEventListener("click", fillSampleGpaRows);
+  dom.gpaDrlInput.addEventListener("input", recalculateGpa);
+  dom.gpaSem1Check.addEventListener("change", recalculateGpa);
+  dom.gpaRows.addEventListener("input", recalculateGpa);
+  dom.gpaRows.addEventListener("click", (e) => {
+    const rmBtn = e.target.closest("[data-gpa-remove]");
+    if (!rmBtn) return;
+    rmBtn.closest(".gpa-row-grid")?.remove();
+    recalculateGpa();
+  });
+
+  dom.myDocsList.addEventListener("click", handleMyDocsClick);
+
+  document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+  });
+
+  document.querySelectorAll(".modal-backdrop").forEach((backdrop) => {
+    backdrop.addEventListener("click", (e) => {
+      if (e.target === backdrop) closeModal(backdrop.id);
+    });
+  });
+
+  dom.btnConfirmOk.addEventListener("click", () => {
+    const resolve = state.confirmResolve;
+    state.confirmResolve = null;
+    closeModal("modal-confirm");
+    if (typeof resolve === "function") resolve(true);
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllModals();
+  });
+
+  let resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!isMobileViewport()) {
+        closeMobileSidebar();
+      }
+      syncNavPills(true);
+    }, 100);
+  });
+}
+
+async function init() {
+  cacheDomElements();
+  state.student = null;
+  state.sessionId = createSessionId(false);
+
+  bindEvents();
+  renderStudentProfile();
+  setSearchMode("rules", false);
+  setSidebarTab("active", false);
+  updateSendButtonUI();
+  autoResizeComposer();
+
+  requestAnimationFrame(() => syncNavPills(true));
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => syncNavPills(true)).catch(() => {});
+  }
+
+  try {
+    const me = await api.studentAuthMe();
+    if (me && me.authenticated && me.student_id) {
+      const stu = me.student || { student_id: me.student_id };
+      saveStudentLocal({
+        student_id: stu.student_id || me.student_id,
+        full_name: stu.full_name || `Sinh viên ${me.student_id}`,
+        faculty: stu.faculty || "Công nghệ Thông tin",
+      });
+      state.sessionId = createSessionId(true);
+      await loadSidebarSessions();
+    } else {
+      api.clearStudentToken();
+      saveStudentLocal(null);
+    }
+  } catch {
+    api.clearStudentToken();
+    saveStudentLocal(null);
+  }
+}
+
+document.addEventListener("DOMContentLoaded", init);

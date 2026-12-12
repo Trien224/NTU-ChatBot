@@ -1,0 +1,61 @@
+BỘ GIÁO DỤC VÀ ĐÀO TẠO
+TRƯỜNG ĐẠI HỌC NGUYỄN TRÃI
+Số: 289/QĐ-ĐHNT-DLib
+
+CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+Độc lập - Tự do - Hạnh phúc
+Hà Nội, ngày 20 tháng 08 năm 2024
+
+QUY ĐỊNH KHAI THÁC THƯ VIỆN SỐ DLIB & TÀI NGUYÊN HỌC LIỆU ĐẠI HỌC NGUYỄN TRÃI
+(Cổng thông tin Thư viện số chính thức: https://dlib.daihocnguyentrai.edu.vn/home)
+
+CHƯƠNG I: QUY ĐỊNH CHUNG VỀ CỔNG THƯ VIỆN SỐ DLIB NTU
+
+Điều 1. Mục đích, phạm vi và sứ mệnh của Thư viện số DLib
+1. Cổng Thư viện số DLib (Digital Library - https://dlib.daihocnguyentrai.edu.vn/home) là nền tảng tri thức số cốt lõi của Trường Đại học Nguyễn Trãi, số hóa 100% giáo trình, bài giảng điện tử, tài liệu nghiên cứu khoa học, kỷ yếu hội thảo và đồ án/khóa luận tốt nghiệp của Nhà trường.
+2. Quy định này áp dụng đối với tất cả cán bộ, giảng viên, nghiên cứu sinh, học viên cao học và sinh viên các hệ đào tạo thuộc Trường Đại học Nguyễn Trãi.
+3. Sứ mệnh của Thư viện số DLib là cung cấp môi trường học liệu mở, kết nối sinh viên với các nguồn tri thức học thuật đỉnh cao theo định hướng Đại học Ứng dụng tiên tiến.
+
+Điều 2. Tài khoản sinh viên và phân quyền truy cập DLib NTU
+1. Tài khoản truy cập: Toàn bộ sinh viên chính quy được cấp tự động tài khoản DLib ngay khi nhập học. Tên đăng nhập là Mã số sinh viên (MSSV) và mật khẩu mặc định được đồng bộ với Cổng thông tin sinh viên NTU (https://daihocnguyentrai.edu.vn).
+2. Quyền đọc trực tuyến: 100% sinh viên có quyền truy cập, đọc toàn văn trực tuyến không giới hạn thời gian (24/7) đối với tất cả giáo trình nội bộ, bài giảng điện tử, tạp chí khoa học và các khóa luận tốt nghiệp xuất sắc được lưu trữ trên hệ thống.
+3. Quyền tải tài liệu: Sinh viên được phép tải về các tài liệu dạng PDF, slide bài giảng, biểu mẫu học vụ phục vụ trực tiếp cho quá trình học tập và nghiên cứu cá nhân.
+4. Trách nhiệm bảo vệ bản quyền: Sinh viên nghiêm cấm chia sẻ tài khoản cho người ngoài trường, không được sao chép, thương mại hóa hoặc phát tán tài liệu số của Nhà trường lên các diễn đàn mạng công cộng khi chưa có sự chấp thuận bằng văn bản của Ban Giám hiệu NTU.
+
+CHƯƠNG II: CẤU TRÚC DANH MỤC HỌC LIỆU SỐ THEO KHOA CHUYÊN MÔN
+
+Điều 3. Danh mục tài nguyên số Khoa Công nghệ Thông tin
+1. Giáo trình & Tài liệu chuyên ngành: Giáo trình Lập trình Hướng đối tượng, Trí tuệ Nhân tạo & Học máy (Machine Learning), Hệ quản trị Cơ sở Dữ liệu, Công nghệ Phần mềm, An toàn Mạng & Mật mã học, Điện toán Đám mây (Cloud Computing).
+2. Học liệu thực hành & Dự án mẫu: Bộ mã nguồn mẫu các dự án Web fullstack, ứng dụng di động Android/iOS, mô hình AI/NLP, và các bộ dữ liệu thực tế phục vụ đồ án môn học.
+3. Kho khóa luận & Đồ án tốt nghiệp xuất sắc: Lưu chiểu toàn văn các đề tài ĐATN xuất sắc của các khóa sinh viên ngành CNTT và Kỹ thuật phần mềm từ năm 2008 đến nay.
+4. Tài liệu tham khảo quốc tế: Kết nối các ấn phẩm học thuật, kỷ yếu từ IEEE Xplore, ACM Digital Library và SpringerLink.
+
+Điều 4. Danh mục tài nguyên số Khoa Kinh tế & Quản trị
+1. Giáo trình chuyên môn: Nguyên lý Kế toán, Quản trị Học, Marketing Căn bản, Tài chính Doanh nghiệp, Kinh tế Vi mô & Vĩ mô, Logistics & Quản lý Chuỗi cung ứng Toàn cầu, Thương mại Điện tử.
+2. Báo cáo phân tích thực tế: Báo cáo thị trường chứng khoán, hồ sơ nghiên cứu tình huống (Case studies) từ các tập đoàn đa quốc gia và doanh nghiệp liên kết với NTU.
+3. Khóa luận tốt nghiệp tiêu biểu ngành Quản trị Kinh doanh, Kế toán, Tài chính - Ngân hàng đạt loại Giỏi và Xuất sắc.
+
+Điều 5. Danh mục tài nguyên số Khoa Thiết kế Đồ họa & Kiến trúc
+1. Học liệu kiến trúc & mỹ thuật: Lịch sử Mỹ thuật thế giới và Việt Nam, Nguyên lý Thị giác, Kiến trúc Nhà ở & Công trình Công cộng, Kỹ thuật Diễn họa Kiến trúc, Vật liệu Nội thất.
+2. Thư viện Portfolio & Đồ án thực tế: Bộ sưu tập đồ án quy hoạch không gian, bản vẽ thiết kế nội thất 2D/3D (AutoCAD, Revit, 3ds Max, SketchUp) và các ấn phẩm nhận diện thương hiệu số của sinh viên đạt giải thưởng quốc gia và khu vực.
+
+Điều 6. Danh mục tài nguyên số Khoa Ngôn ngữ & Văn hóa
+1. Học liệu Ngôn ngữ Nhật Bản: Giáo trình Minna no Nihongo (Sơ cấp, Trung cấp, Thượng cấp), tài liệu luyện thi JLPT từ N5 đến N1, văn hóa doanh nghiệp Nhật Bản (Omotenashi, Kaizen, 5S).
+2. Học liệu Ngôn ngữ Hàn Quốc: Giáo trình Tiếng Hàn Tổng hợp dành cho người Việt Nam (Quyển 1 - 6), tài liệu ôn thi TOPIK I và TOPIK II, văn hóa và phong tục tập quán Hàn Quốc.
+3. Học liệu Ngôn ngữ Anh: Giáo trình tiếng Anh học thuật, tài liệu ôn luyện chuẩn đầu ra IELTS (Academic) và TOEIC 4 kỹ năng.
+
+Điều 7. Danh mục tài nguyên số Khoa Du lịch - Khách sạn
+1. Giáo trình Quản trị Khách sạn, Quản trị Nhà hàng & Dịch vụ Ẩm thực (F&B), Nghiệp vụ Lễ tân Quốc tế, Tuyến điểm Du lịch Việt Nam và Thế giới.
+2. Các quy trình vận hành tiêu chuẩn (SOP) của các khách sạn 5 sao liên kết hợp tác thực tập hưởng lương cùng NTU.
+
+CHƯƠNG III: DỊCH VỤ HỖ TRỢ & TRA CỨU HỌC THUẬT TẠI DLIB NTU
+
+Điều 8. Dịch vụ mượn sách giấy và đọc tại Thư viện truyền thống
+1. Bên cạnh Thư viện số trực tuyến (https://dlib.daihocnguyentrai.edu.vn/home), Thư viện trực tiếp tại tầng 4 Tòa nhà NTU 28A Lê Trọng Tấn, Hà Đông mở cửa từ 07h30 đến 17h30 các ngày làm việc trong tuần.
+2. Sinh viên sử dụng Thẻ sinh viên hoặc quét mã QR trên ứng dụng di động NTU để mượn giáo trình học kỳ (tối đa 05 cuốn/lần mượn trong thời gian 30 ngày).
+
+Điều 9. Tích hợp Trợ lý AI NTU EduBot trên Thư viện số
+1. NTU EduBot được tích hợp sẵn trên giao diện cổng Thư viện số DLib nhằm hỗ trợ sinh viên:
+a) Tìm kiếm tài liệu, giáo trình nhanh theo từ khóa ngữ nghĩa tiếng Việt;
+b) Trích xuất chính xác các điều khoản trong quy chế đào tạo, học vụ;
+c) Giải đáp các quy định về chuẩn trích dẫn tài liệu tham khảo và nộp lưu chiểu học thuật.

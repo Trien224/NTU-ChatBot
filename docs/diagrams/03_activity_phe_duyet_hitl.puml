@@ -1,0 +1,85 @@
+@startuml
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam roundcorner 8
+
+|Sinh viên|
+start
+:Gửi yêu cầu thủ tục học vụ không thể hoàn tác\n(phúc khảo, bảo lưu, cấp bảng điểm, hoãn thi...);
+
+|Agent & Tool Handler|
+:LLM gọi công cụ gui_yeu_cau_giao_vu qua Function Calling;
+:Tiêm ToolContext từ phiên đã xác thực ở máy chủ;
+if (ToolContext có student_id hợp lệ?) then (Khách chưa đăng nhập)
+  :Từ chối lập phiếu & Trả thông báo yêu cầu đăng nhập;
+  |Sinh viên|
+  :Nhận hướng dẫn đăng nhập để gửi yêu cầu;
+  stop
+else (Đã xác thực)
+endif
+
+|Agent & Tool Handler|
+:Chuẩn hóa action_type, kiểm tra summary và details;
+if (Tham số action_type hoặc summary rỗng?) then (Không hợp lệ)
+  :Trả lỗi kiểm tra tham số Pydantic / Handler;
+  stop
+else (Hợp lệ)
+endif
+
+|MongoDB (system_configs)|
+:Sinh mã request_id (HITL-YYYYMMDD-XXXXXXXX) & Lưu bản ghi\nvới kind='hitl_approval_request', status='pending_approval';
+
+|Agent & Tool Handler|
+:Trả kết quả kèm mã phiếu pending_approval cho LLM tổng hợp;
+
+|Sinh viên|
+:Nhận thông báo đã lập phiếu chờ Phòng Giáo vụ phê duyệt;
+
+|Quản trị viên (Phòng Giáo vụ)|
+:Mở tab Chờ duyệt HITL trên Cổng Giáo vụ (/admin);
+
+|Admin Portal & API|
+:Gửi GET /api/v1/admin/approvals kèm Admin Token;
+:Xác thực quyền Giáo vụ (Depends(require_admin));
+if (Admin Token hợp lệ?) then (Không)
+  :Trả HTTP 401 Unauthorized & Chuyển về màn hình nhập PIN;
+  stop
+else (Hợp lệ)
+endif
+
+|MongoDB (system_configs)|
+:Truy vấn danh sách phiếu & Đếm số lượng pending / approved / rejected;
+
+|Admin Portal & API|
+:Hiển thị danh sách thẻ yêu cầu HITL theo trạng thái;
+
+|Quản trị viên (Phòng Giáo vụ)|
+:Nhập ghi chú xét duyệt (review_note) & Chọn Phê duyệt hoặc Từ chối;
+
+|Admin Portal & API|
+:Xác nhận hộp thoại cảnh báo tính bất biến & Gửi POST /api/v1/admin/approvals/{id}/decision;
+:Xác thực require_admin & Payload HitlDecisionRequest;
+
+|MongoDB (system_configs)|
+:Cập nhật nguyên tử find_one_and_update (điều kiện status='pending_approval');
+if (Cập nhật thành công (outcome == 'ok')?) then (Thành công)
+  |Admin Portal & API|
+  :Ghi log audit hitl_approval_decided & Trả HTTP 200 OK;
+else (Không cập nhật được)
+  |MongoDB (system_configs)|
+  :Kiểm tra bản ghi theo request_id (get_hitl_request);
+  if (Bản ghi có tồn tại?) then (Không tồn tại - not_found)
+    |Admin Portal & API|
+    :Trả lỗi HTTP 404 Not Found;
+    stop
+  else (Đã chốt trước đó - already_decided)
+    |Admin Portal & API|
+    :Trả lỗi HTTP 409 Conflict (bất biến);
+    stop
+  endif
+endif
+
+|Quản trị viên (Phòng Giáo vụ)|
+:Xem trạng thái đã phê duyệt/từ chối và làm mới danh sách;
+stop
+@enduml

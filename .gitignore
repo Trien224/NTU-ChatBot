@@ -26,6 +26,12 @@ share/python-wheels/
 *.egg
 MANIFEST
 
+# Generated codebase sync files
+allcode.txt
+codeall.txt
+map.txt
+exported_files.txt
+
 # Virtual environments
 .venv/
 venv/
@@ -36,8 +42,8 @@ venv.bak/
 
 # Environment variables
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # IDE & Editor settings
 .idea/
@@ -52,16 +58,16 @@ Thumbs.db
 backend/data_temp/*
 !backend/data_temp/.gitkeep
 
-# Frontend assets (Preserve logo and icons)
-frontend/assets/*
-!frontend/assets/.gitkeep
-!frontend/assets/*.svg
-!frontend/assets/*.png
-!frontend/assets/*.jpg
-!frontend/assets/*.webp
+# Master document storage (Preserve .gitkeep)
+data_storage/*
+!data_storage/.gitkeep
 
 # Logs & testing
 *.log
+backend/logs/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Local AI agent skills
+.agents/

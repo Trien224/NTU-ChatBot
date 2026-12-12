@@ -1,459 +1,776 @@
 /**
- * NTU EduBot - API Client Service
- * Encapsulates all asynchronous RESTful and Server-Sent Events (SSE) interactions with the backend.
- * 
- * Error handling: All connection errors display user-friendly Vietnamese messages.
- * "Sever đang bảo trì sinh viên vui lòng chờ !!!" - never shows raw English error text.
+ * NTU EduBot — Shared Frontend API SDK
+ * Centralizes all REST, multipart, blob download, and SSE streaming calls
+ * for both the Student Portal (/) and the Admin Portal (/admin).
  */
 
-const SERVER_MAINTENANCE_MSG = "Sever đang bảo trì sinh viên vui lòng chờ !!!";
+const API_BASE = "/api/v1";
+const ADMIN_TOKEN_KEY = "ntu_admin_token";
+const STUDENT_TOKEN_KEY = "ntu_student_token";
 
-class ApiService {
-  constructor(baseUrl = "") {
-    // Relative URL works seamlessly when served from FastAPI root
-    this.baseUrl = baseUrl;
-  }
-
+export class ApiError extends Error {
   /**
-   * Internal fetch wrapper that converts any network/fetch error into
-   * the friendly Vietnamese maintenance message.
-   * @private
+   * @param {string} message
+   * @param {number} status
+   * @param {any} payload
    */
-  async _safeFetch(url, options = {}) {
-    try {
-      const res = await fetch(url, options);
-      return res;
-    } catch (err) {
-      // Convert "Failed to fetch", network errors, CORS errors to friendly message
-      const friendlyError = new Error(SERVER_MAINTENANCE_MSG);
-      friendlyError.isServerMaintenance = true;
-      throw friendlyError;
-    }
-  }
-
-  /**
-   * Check backend health and operational status.
-   * @returns {Promise<Object>} Health report object.
-   */
-  async checkHealth() {
-    const res = await this._safeFetch(`${this.baseUrl}/health`);
-    if (!res.ok) throw new Error(SERVER_MAINTENANCE_MSG);
-    return await res.json();
-  }
-
-  /**
-   * Stream chat inquiry using Server-Sent Events (SSE).
-   * @param {string} sessionId - Active session ID.
-   * @param {string} question - Student inquiry text.
-   * @param {number} topK - Number of source contexts to retrieve.
-   * @param {Object} callbacks - Handlers for onSources, onToken, onDone, onError.
-   */
-  async streamChat(sessionId, question, topK = 5, callbacks = {}) {
-    const { onSources, onToken, onDone, onError } = callbacks;
-
-    // Safely invoke callbacks to prevent UI errors from disrupting network flow
-    const safeCall = (fn, ...args) => {
-      if (typeof fn === "function") {
-        try {
-          fn(...args);
-        } catch (callbackErr) {
-          console.warn("Callback error inside streamChat:", callbackErr);
-        }
-      }
-    };
-
-    let receivedTokens = false;
-    let isDone = false;
-
-    const triggerDone = (data) => {
-      if (!isDone) {
-        isDone = true;
-        safeCall(onDone, data);
-      }
-    };
-
-    try {
-      const response = await this._safeFetch(`${this.baseUrl}/api/v1/chat/stream`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          session_id: sessionId,
-          question: question,
-          top_k: Number(topK),
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error(SERVER_MAINTENANCE_MSG);
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = "";
-
-      const processRawEvent = (rawEvent) => {
-        if (!rawEvent || !rawEvent.trim()) return;
-
-        let eventName = "message";
-        let dataStr = "";
-
-        const lines = rawEvent.split("\n");
-        for (const line of lines) {
-          if (line.startsWith("event:")) {
-            eventName = line.replace("event:", "").trim();
-          } else if (line.startsWith("data:")) {
-            dataStr += line.replace("data:", "").trim();
-          }
-        }
-
-        if (!dataStr) return;
-
-        try {
-          const parsedData = JSON.parse(dataStr);
-          if (eventName === "sources") {
-            // Valid sources event, even if empty array [] for greetings
-            safeCall(onSources, parsedData);
-          } else if (eventName === "message") {
-            if (parsedData && parsedData.token) {
-              receivedTokens = true;
-              safeCall(onToken, parsedData.token);
-            }
-          } else if (eventName === "done") {
-            triggerDone(parsedData);
-          }
-        } catch (jsonErr) {
-          console.warn("Failed to parse SSE JSON payload:", dataStr, jsonErr);
-        }
-      };
-
-      while (true) {
-        let readResult;
-        try {
-          readResult = await reader.read();
-        } catch (streamErr) {
-          if (receivedTokens) {
-            triggerDone();
-            return;
-          }
-          throw new Error(SERVER_MAINTENANCE_MSG);
-        }
-
-        const { value, done } = readResult;
-        if (done) {
-          if (buffer && buffer.trim()) {
-            processRawEvent(buffer);
-            buffer = "";
-          }
-          break;
-        }
-
-        buffer += decoder.decode(value, { stream: true });
-        const events = buffer.split("\n\n");
-        buffer = events.pop(); // Keep incomplete slice
-
-        for (const rawEvent of events) {
-          processRawEvent(rawEvent);
-        }
-      }
-
-      triggerDone();
-
-    } catch (err) {
-      // If we already received tokens, do not throw false error
-      if (receivedTokens) {
-        triggerDone();
-        return;
-      }
-
-      console.warn("Stream unavailable, attempting non-streaming fallback...");
-      try {
-        const fallbackRes = await this._safeFetch(`${this.baseUrl}/api/v1/chat/message`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            session_id: sessionId,
-            question: question,
-            top_k: Number(topK),
-          }),
-        });
-
-        if (!fallbackRes.ok) throw new Error(SERVER_MAINTENANCE_MSG);
-        const data = await fallbackRes.json();
-
-        if (data.sources) {
-          safeCall(onSources, data.sources);
-        }
-        if (data.answer) {
-          safeCall(onToken, data.answer);
-        }
-        triggerDone(data);
-      } catch (fallbackErr) {
-        const finalError = new Error(SERVER_MAINTENANCE_MSG);
-        safeCall(onError, finalError);
-      }
-    }
-  }
-
-  /**
-   * Retrieve conversation history for a session.
-   * @param {string} sessionId - Target session ID.
-   * @returns {Promise<Object>} Object containing messages array.
-   */
-  async getChatHistory(sessionId) {
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/chat/history/${encodeURIComponent(sessionId)}`);
-    if (!res.ok) throw new Error(SERVER_MAINTENANCE_MSG);
-    return await res.json();
-  }
-
-  /**
-   * Clear all stored conversation history for a session.
-   * @param {string} sessionId - Target session ID.
-   * @returns {Promise<Object>} Deletion result.
-   */
-  async clearChatHistory(sessionId) {
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/chat/history/${encodeURIComponent(sessionId)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) throw new Error(SERVER_MAINTENANCE_MSG);
-    return await res.json();
-  }
-
-  /**
-   * Alias for clearChatHistory to ensure seamless compatibility with main.js callers.
-   * @param {string} sessionId - Target session ID.
-   * @returns {Promise<Object>} Deletion result.
-   */
-  async deleteChatHistory(sessionId) {
-    return await this.clearChatHistory(sessionId);
-  }
-
-  /**
-   * Clear all chat sessions and history, optionally filtered by student ID.
-   * @param {string} [studentId] - Optional student ID.
-   * @returns {Promise<Object>} Deletion result.
-   */
-  async clearAllSessions(studentId = "") {
-    let url = `${this.baseUrl}/api/v1/chat/sessions/all`;
-    if (studentId && studentId.trim()) {
-      url += `?student_id=${encodeURIComponent(studentId.trim())}`;
-    }
-    const res = await this._safeFetch(url, { method: "DELETE" });
-    if (!res.ok) throw new Error(SERVER_MAINTENANCE_MSG);
-    return await res.json();
-  }
-
-  /**
-   * Ingest a new regulation document into MongoDB Atlas vector storage.
-   * @param {File} file - PDF, image, or text file.
-   * @param {string} [title] - Optional document title.
-   * @param {string} [studentId] - Optional student ID (MSSV) for ownership tracking.
-   * @returns {Promise<Object>} Upload metrics.
-   */
-  async uploadDocument(file, title = "", studentId = "") {
-    const formData = new FormData();
-    formData.append("file", file);
-    if (title && title.trim()) {
-      formData.append("title", title.trim());
-    }
-    if (studentId && studentId.trim()) {
-      formData.append("student_id", studentId.trim());
-    }
-
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/documents/upload`, {
-      method: "POST",
-      body: formData,
-    });
-
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.detail || SERVER_MAINTENANCE_MSG);
-    }
-    return await res.json();
-  }
-
-  /**
-   * Scan and ingest document directly from camera snapshot (Live Webcam / Smartphone).
-   * @param {File|Blob} imageFileOrBlob - Captured image file or blob.
-   * @param {string} [title] - Optional document title.
-   * @param {string} [studentId] - Optional student ID (MSSV).
-   * @returns {Promise<Object>} Upload metrics.
-   */
-  async scanCameraDocument(imageFileOrBlob, title = "", studentId = "") {
-    const formData = new FormData();
-    const filename = imageFileOrBlob.name || `camera_scan_${Date.now()}.jpg`;
-    formData.append("file", imageFileOrBlob, filename);
-    if (title && title.trim()) {
-      formData.append("title", title.trim());
-    }
-    if (studentId && studentId.trim()) {
-      formData.append("student_id", studentId.trim());
-    }
-
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/documents/scan-camera`, {
-      method: "POST",
-      body: formData,
-    });
-
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.detail || SERVER_MAINTENANCE_MSG);
-    }
-    return await res.json();
-  }
-
-  /**
-   * Fetch list of all ingested documents in the vector database.
-   * @param {string} [studentId] - If provided, only return this student's documents.
-   * @returns {Promise<Array>} Array of document records.
-   */
-  async getDocuments(studentId = "") {
-    let url = `${this.baseUrl}/api/v1/documents/list`;
-    if (studentId && studentId.trim()) {
-      url += `?student_id=${encodeURIComponent(studentId.trim())}`;
-    }
-    const res = await this._safeFetch(url);
-    if (!res.ok) throw new Error(SERVER_MAINTENANCE_MSG);
-    return await res.json();
-  }
-
-  /**
-   * Get full text content of a student-uploaded document.
-   * @param {string} docId - Target document identifier.
-   * @returns {Promise<Object>} Document detail with content.
-   */
-  async getDocumentDetail(docId) {
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/documents/${encodeURIComponent(docId)}/detail`);
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.detail || SERVER_MAINTENANCE_MSG);
-    }
-    return await res.json();
-  }
-
-  /**
-   * Update the title of a student-uploaded document.
-   * @param {string} docId - Target document identifier.
-   * @param {string} newTitle - New display title.
-   * @returns {Promise<Object>} Update result.
-   */
-  async updateDocumentTitle(docId, newTitle) {
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/documents/${encodeURIComponent(docId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: newTitle }),
-    });
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.detail || SERVER_MAINTENANCE_MSG);
-    }
-    return await res.json();
-  }
-
-  /**
-   * Delete a document and its vector chunks from the database.
-   * @param {string} docId - Target document identifier.
-   * @returns {Promise<Object>} Result.
-   */
-  async deleteDocument(docId) {
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/documents/${encodeURIComponent(docId)}`, {
-      method: "DELETE",
-    });
-    if (!res.ok) {
-      const errorData = await res.json().catch(() => ({}));
-      throw new Error(errorData.detail || SERVER_MAINTENANCE_MSG);
-    }
-    return await res.json();
-  }
-
-  /**
-   * Transcribe recorded audio file using Gemini Multimodal Audio.
-   * @param {Blob} audioBlob - Audio recording blob.
-   * @returns {Promise<string>} Transcribed text string.
-   */
-  async transcribeAudio(audioBlob) {
-    const formData = new FormData();
-    formData.append("audio", audioBlob, "recording.webm");
-
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/voice/transcribe`, {
-      method: "POST",
-      body: formData,
-    });
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || SERVER_MAINTENANCE_MSG);
-    }
-    const data = await res.json();
-    return data.text || "";
-  }
-
-  /**
-   * Retrieve speech synthesis configuration for Web Speech API.
-   * @returns {Promise<Object>} Speech parameters.
-   */
-  async getVoiceConfig() {
-    try {
-      const res = await this._safeFetch(`${this.baseUrl}/api/v1/voice/config`);
-      if (!res.ok) return { lang: "vi-VN", rate: 1.0, pitch: 1.0 };
-      return await res.json();
-    } catch {
-      return { lang: "vi-VN", rate: 1.0, pitch: 1.0 };
-    }
-  }
-
-  /**
-   * Fetch list of all conversation sessions with titles and pinned status.
-   * @param {number} limit - Maximum number of sessions.
-   * @param {string} [studentId] - Optional student ID to filter sessions.
-   * @returns {Promise<Object>} Object with sessions array.
-   */
-  async getSessions(limit = 50, studentId = "") {
-    let url = `${this.baseUrl}/api/v1/chat/sessions?limit=${limit}`;
-    if (studentId && studentId.trim()) {
-      url += `&student_id=${encodeURIComponent(studentId.trim())}`;
-    }
-    const res = await this._safeFetch(url);
-    if (!res.ok) throw new Error(SERVER_MAINTENANCE_MSG);
-    return await res.json();
-  }
-
-  /**
-   * Update session title or pinned status.
-   * @param {string} sessionId - Target session ID.
-   * @param {Object} updateData - Object with optional title and/or is_pinned.
-   * @returns {Promise<Object>} Updated SessionMetadata.
-   */
-  async updateSession(sessionId, updateData = {}) {
-    const res = await this._safeFetch(`${this.baseUrl}/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(updateData),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.detail || SERVER_MAINTENANCE_MSG);
-    }
-    return await res.json();
-  }
-
-  /**
-   * Trigger download of Microsoft Word (.doc) consultation record for a session.
-   * @param {string} sessionId - Target session ID.
-   */
-  exportSessionWordUrl(sessionId) {
-    return `${this.baseUrl}/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/export-word`;
-  }
-
-  async exportSessionWord(sessionId) {
-    const url = this.exportSessionWordUrl(sessionId);
-    const link = document.createElement("a");
-    link.href = url;
-    link.setAttribute("download", `NTU_EduBot_TuVanHocVu_${sessionId.slice(0, 12)}.doc`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  constructor(message, status = 500, payload = null) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.payload = payload;
   }
 }
 
-// Attach globally
-window.ApiService = new ApiService();
+export function getAdminToken() {
+  try {
+    return sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setAdminToken(token) {
+  try {
+    if (token) {
+      sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
+    } else {
+      sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage restriction errors; HttpOnly cookie remains active
+  }
+}
+
+export function clearAdminToken() {
+  setAdminToken("");
+}
+
+export function getStudentToken() {
+  try {
+    return sessionStorage.getItem(STUDENT_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+export function setStudentToken(token) {
+  try {
+    if (token) {
+      sessionStorage.setItem(STUDENT_TOKEN_KEY, token);
+    } else {
+      sessionStorage.removeItem(STUDENT_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage restriction errors; HttpOnly cookie remains active
+  }
+}
+
+export function clearStudentToken() {
+  setStudentToken("");
+}
+
+function buildQuery(params = {}) {
+  const sp = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && String(value).trim() !== "") {
+      sp.set(key, String(value).trim());
+    }
+  }
+  const qs = sp.toString();
+  return qs ? `?${qs}` : "";
+}
+
+function extractErrorMessage(payload, fallbackText, status) {
+  if (payload && typeof payload === "object") {
+    const detail = payload.detail;
+    if (typeof detail === "string" && detail.trim()) {
+      return detail.trim();
+    }
+    if (Array.isArray(detail) && detail.length > 0) {
+      const first = detail[0];
+      if (typeof first === "string") return first;
+      if (first && typeof first.msg === "string") return first.msg;
+    }
+    if (typeof payload.message === "string" && payload.message.trim()) {
+      return payload.message.trim();
+    }
+  }
+  if (typeof fallbackText === "string" && fallbackText.trim()) {
+    return fallbackText.trim();
+  }
+  return `Yêu cầu thất bại (HTTP ${status}).`;
+}
+
+function extractFilenameFromHeaders(headers, fallbackFilename) {
+  const disposition = headers.get("content-disposition") || "";
+  const utf8Match = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  if (utf8Match && utf8Match[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].replace(/["']/g, "").trim());
+    } catch {
+      return utf8Match[1].replace(/["']/g, "").trim();
+    }
+  }
+  const asciiMatch = disposition.match(/filename=([^;]+)/i);
+  if (asciiMatch && asciiMatch[1]) {
+    return asciiMatch[1].replace(/["']/g, "").trim();
+  }
+  return fallbackFilename;
+}
+
+async function parseErrorResponse(response) {
+  const contentType = (response.headers.get("content-type") || "").toLowerCase();
+  let payload = null;
+  let rawText = "";
+  try {
+    if (contentType.includes("application/json")) {
+      payload = await response.json();
+    } else {
+      rawText = await response.text();
+      try {
+        payload = JSON.parse(rawText);
+      } catch {
+        payload = null;
+      }
+    }
+  } catch {
+    // Ignore body parsing errors
+  }
+  const message = extractErrorMessage(payload, rawText, response.status);
+  return new ApiError(message, response.status, payload);
+}
+
+/**
+ * Unified request helper with credentials and optional Admin/Student Bearer injection.
+ */
+async function apiRequest(
+  path,
+  {
+    method = "GET",
+    body = undefined,
+    headers = {},
+    admin = false,
+    student = false,
+    signal = undefined,
+    responseType = "json",
+    fallbackFilename = "download",
+  } = {}
+) {
+  const finalHeaders = { ...headers };
+
+  if (admin) {
+    const token = getAdminToken();
+    if (token && !finalHeaders.Authorization) {
+      finalHeaders.Authorization = `Bearer ${token}`;
+    }
+  } else if (student) {
+    const token = getStudentToken();
+    if (token && !finalHeaders.Authorization) {
+      finalHeaders.Authorization = `Bearer ${token}`;
+    }
+  }
+
+  let finalBody = body;
+  if (body !== undefined && body !== null && !(body instanceof FormData) && !(body instanceof Blob)) {
+    if (typeof body === "object") {
+      finalBody = JSON.stringify(body);
+      if (!finalHeaders["Content-Type"]) {
+        finalHeaders["Content-Type"] = "application/json";
+      }
+    }
+  }
+
+  const response = await fetch(path, {
+    method,
+    credentials: "include",
+    headers: finalHeaders,
+    body: finalBody,
+    signal,
+  });
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  if (responseType === "blob") {
+    const blob = await response.blob();
+    const filename = extractFilenameFromHeaders(response.headers, fallbackFilename);
+    return { blob, filename };
+  }
+
+  if (responseType === "text") {
+    return response.text();
+  }
+
+  if (response.status === 204) {
+    return null;
+  }
+
+  return response.json();
+}
+
+export function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename || "download";
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+    link.remove();
+  }, 500);
+}
+
+/* ==========================================================================
+   System Status & Health
+   ========================================================================== */
+
+export function getApiStatus() {
+  return apiRequest(`${API_BASE}/status`);
+}
+
+export function getHealth() {
+  return apiRequest("/health");
+}
+
+/* ==========================================================================
+   Admin Authentication (/api/v1/auth/*)
+   ========================================================================== */
+
+export async function adminLogin(pin) {
+  const data = await apiRequest(`${API_BASE}/auth/admin-login`, {
+    method: "POST",
+    body: { pin },
+  });
+  if (data && data.access_token) {
+    setAdminToken(data.access_token);
+  }
+  return data;
+}
+
+export function adminMe() {
+  return apiRequest(`${API_BASE}/auth/admin-me`, { admin: true });
+}
+
+export async function adminLogout() {
+  try {
+    return await apiRequest(`${API_BASE}/auth/admin-logout`, {
+      method: "POST",
+      admin: true,
+    });
+  } finally {
+    clearAdminToken();
+  }
+}
+
+/* ==========================================================================
+   Student Signed Token Authentication (/api/v1/auth/student/*)
+   ========================================================================== */
+
+export async function studentAuthLogin({
+  student_id,
+  pin,
+  full_name = null,
+  faculty = null,
+}) {
+  const data = await apiRequest(`${API_BASE}/auth/student/login`, {
+    method: "POST",
+    body: { student_id, pin, full_name, faculty },
+  });
+  if (data && data.access_token) {
+    setStudentToken(data.access_token);
+  }
+  return data;
+}
+
+export function studentAuthMe() {
+  return apiRequest(`${API_BASE}/auth/student/me`, { student: true });
+}
+
+export async function studentAuthLogout() {
+  try {
+    return await apiRequest(`${API_BASE}/auth/student/logout`, {
+      method: "POST",
+      student: true,
+    });
+  } finally {
+    clearStudentToken();
+  }
+}
+
+/* ==========================================================================
+   Student Profile & Chat (/api/v1/chat/*)
+   ========================================================================== */
+
+export function sendChatMessage({
+  session_id,
+  question,
+  top_k = 5,
+  student_id = null,
+  active_doc_ids = [],
+  search_mode = "rules",
+}) {
+  return apiRequest(`${API_BASE}/chat/message`, {
+    method: "POST",
+    student: true,
+    body: {
+      session_id,
+      question,
+      top_k,
+      student_id,
+      active_doc_ids,
+      search_mode,
+    },
+  });
+}
+
+/**
+ * Stream chat answer over POST SSE using fetch + ReadableStream + AbortController.
+ * Handles chunk boundaries cleanly via line buffering and processes:
+ * `sources`, `message`, `done`, and `error`.
+ */
+export async function streamChat(
+  {
+    session_id,
+    question,
+    top_k = 5,
+    student_id = null,
+    active_doc_ids = [],
+    search_mode = "rules",
+  },
+  { signal, onSources, onMessage, onDone, onError } = {}
+) {
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "text/event-stream",
+  };
+  const studentToken = getStudentToken();
+  if (studentToken) {
+    headers.Authorization = `Bearer ${studentToken}`;
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE}/chat/stream`, {
+      method: "POST",
+      credentials: "include",
+      headers,
+      body: JSON.stringify({
+        session_id,
+        question,
+        top_k,
+        student_id,
+        active_doc_ids,
+        search_mode,
+      }),
+      signal,
+    });
+  } catch (err) {
+    if (err && err.name === "AbortError") {
+      return { aborted: true, completed: false };
+    }
+    throw err;
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  if (!response.body) {
+    throw new ApiError("Trình duyệt không hỗ trợ đọc luồng phản hồi (ReadableStream).", 500);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+
+  let lineBuffer = "";
+  let currentEvent = "message";
+  let dataLines = [];
+  let completed = false;
+  let errorReceived = false;
+
+  const dispatchEvent = () => {
+    if (dataLines.length === 0) {
+      currentEvent = "message";
+      return;
+    }
+
+    const rawData = dataLines.join("\n");
+    const eventName = (currentEvent || "message").trim().toLowerCase();
+    dataLines = [];
+    currentEvent = "message";
+
+    let parsed = rawData;
+    try {
+      parsed = JSON.parse(rawData);
+    } catch {
+      // Keep raw string if payload is plain text
+    }
+
+    if (eventName === "sources") {
+      onSources?.(Array.isArray(parsed) ? parsed : []);
+    } else if (eventName === "message") {
+      const token =
+        parsed && typeof parsed === "object"
+          ? parsed.token ?? parsed.content ?? ""
+          : typeof parsed === "string"
+            ? parsed
+            : "";
+      if (token) {
+        onMessage?.(String(token), parsed);
+      }
+    } else if (eventName === "done") {
+      completed = true;
+      onDone?.(parsed);
+    } else if (eventName === "error") {
+      errorReceived = true;
+      const errMsg =
+        parsed && typeof parsed === "object"
+          ? parsed.message || parsed.detail || "Đã xảy ra lỗi khi tạo phản hồi."
+          : String(parsed || "Đã xảy ra lỗi khi tạo phản hồi.");
+      onError?.(new ApiError(errMsg, 500, parsed));
+    }
+  };
+
+  const processLine = (rawLine) => {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+    if (line === "") {
+      dispatchEvent();
+      return;
+    }
+    if (line.startsWith(":")) {
+      return;
+    }
+    if (line.startsWith("event:")) {
+      currentEvent = line.slice(6).trim();
+      return;
+    }
+    if (line.startsWith("data:")) {
+      const val = line.slice(5);
+      dataLines.push(val.startsWith(" ") ? val.slice(1) : val);
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+
+      lineBuffer += decoder.decode(value, { stream: true });
+      let newlineIdx;
+      while ((newlineIdx = lineBuffer.indexOf("\n")) !== -1) {
+        const line = lineBuffer.slice(0, newlineIdx);
+        lineBuffer = lineBuffer.slice(newlineIdx + 1);
+        processLine(line);
+      }
+    }
+
+    lineBuffer += decoder.decode();
+    if (lineBuffer.length > 0) {
+      const trailingLines = lineBuffer.split("\n");
+      for (const l of trailingLines) {
+        processLine(l);
+      }
+    }
+    dispatchEvent();
+
+    if (!completed && !errorReceived) {
+      onDone?.({ status: "completed", session_id });
+    }
+    return { aborted: false, completed: true };
+  } catch (err) {
+    if ((err && err.name === "AbortError") || signal?.aborted) {
+      return { aborted: true, completed: false };
+    }
+    throw err;
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // Ignore lock release issues
+    }
+  }
+}
+
+/* ==========================================================================
+   Session Lifecycle & Backup (/api/v1/chat/sessions*)
+   ========================================================================== */
+
+export function listSessions({ student_id = null, status = "active", limit = 50 } = {}) {
+  const qs = buildQuery({ student_id, status, limit });
+  return apiRequest(`${API_BASE}/chat/sessions${qs}`, { student: true });
+}
+
+export function getChatHistory(session_id, student_id = null, { admin = false } = {}) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/history/${encodeURIComponent(session_id)}${qs}`, {
+    admin,
+    student: !admin,
+  });
+}
+
+export function updateSession(session_id, { title = undefined, is_pinned = undefined }, student_id = null) {
+  const qs = buildQuery({ student_id });
+  const body = {};
+  if (title !== undefined) body.title = title;
+  if (is_pinned !== undefined) body.is_pinned = is_pinned;
+  return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}${qs}`, {
+    method: "PATCH",
+    body,
+    student: true,
+  });
+}
+
+export function softDeleteSession(session_id, student_id = null) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}${qs}`, {
+    method: "DELETE",
+    student: true,
+  });
+}
+
+export function restoreSession(session_id, student_id = null) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}/restore${qs}`, {
+    method: "POST",
+    student: true,
+  });
+}
+
+export function permanentDeleteSession(session_id, student_id = null) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}/permanent${qs}`, {
+    method: "DELETE",
+    student: true,
+  });
+}
+
+export function clearAllSessions(student_id = null, { admin = false } = {}) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/sessions/all${qs}`, {
+    method: "DELETE",
+    admin,
+    student: !admin,
+  });
+}
+
+export function emptyTrash(student_id = null, { admin = false } = {}) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/sessions/trash/empty${qs}`, {
+    method: "DELETE",
+    admin,
+    student: !admin,
+  });
+}
+
+export function exportSessionWord(session_id, student_id = null, { admin = false } = {}) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}/export-word${qs}`, {
+    responseType: "blob",
+    admin,
+    student: !admin,
+    fallbackFilename: `NTU_EduBot_TuVanHocVu_${session_id.slice(0, 12)}.doc`,
+  });
+}
+
+export function exportSessionsJson(student_id = "all", { admin = false } = {}) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/sessions/export-json${qs}`, {
+    responseType: "blob",
+    admin,
+    student: !admin,
+    fallbackFilename: `NTU_Backup_${student_id || "all"}.json`,
+  });
+}
+
+export function importSessionsJson(fileOrPayload, student_id = null) {
+  if (fileOrPayload instanceof File || fileOrPayload instanceof Blob) {
+    const formData = new FormData();
+    formData.append("file", fileOrPayload, fileOrPayload.name || "backup.json");
+    if (student_id) {
+      formData.append("student_id", student_id);
+    }
+    return apiRequest(`${API_BASE}/chat/sessions/import-json`, {
+      method: "POST",
+      body: formData,
+      student: true,
+    });
+  }
+
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/chat/sessions/import-json${qs}`, {
+    method: "POST",
+    body: fileOrPayload,
+    student: true,
+  });
+}
+
+/* ==========================================================================
+   GPA Config & Admin Stats (/api/v1/chat/gpa-config, admin-*)
+   ========================================================================== */
+
+export function getGpaConfig() {
+  return apiRequest(`${API_BASE}/chat/gpa-config`);
+}
+
+export function updateGpaConfig(config) {
+  return apiRequest(`${API_BASE}/chat/gpa-config`, {
+    method: "PUT",
+    body: config,
+    admin: true,
+  });
+}
+
+export function resetGpaConfig() {
+  return apiRequest(`${API_BASE}/chat/gpa-config/reset`, {
+    method: "POST",
+    admin: true,
+  });
+}
+
+export function getAdminStats() {
+  return apiRequest(`${API_BASE}/chat/admin-stats`, { admin: true });
+}
+
+export function getAdminOverviewDetails(limit = 50) {
+  const qs = buildQuery({ limit });
+  return apiRequest(`${API_BASE}/chat/admin-overview-details${qs}`, { admin: true });
+}
+
+export function getAdminTraces(limit = 50) {
+  const qs = buildQuery({ limit });
+  return apiRequest(`${API_BASE}/admin/traces${qs}`, { admin: true });
+}
+
+export function getAdminApprovals({ status = null, limit = 100 } = {}) {
+  const qs = buildQuery({ status, limit });
+  return apiRequest(`${API_BASE}/admin/approvals${qs}`, { admin: true });
+}
+
+export function decideAdminApproval(request_id, { decision, review_note = "" }) {
+  return apiRequest(`${API_BASE}/admin/approvals/${encodeURIComponent(request_id)}/decision`, {
+    method: "POST",
+    body: { decision, review_note },
+    admin: true,
+  });
+}
+
+/* ==========================================================================
+   Document Ingestion & Management (/api/v1/documents/*)
+   ========================================================================== */
+
+export function uploadDocument({
+  file,
+  title = null,
+  student_id = null,
+  scope = "student",
+  category = "rules",
+  admin = false,
+}) {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (title && title.trim()) formData.append("title", title.trim());
+  if (student_id && student_id.trim()) formData.append("student_id", student_id.trim());
+  if (scope) formData.append("scope", scope);
+  if (category) formData.append("category", category);
+
+  return apiRequest(`${API_BASE}/documents/upload`, {
+    method: "POST",
+    body: formData,
+    admin,
+    student: !admin,
+  });
+}
+
+export function scanCameraDocument({
+  file,
+  title = null,
+  student_id = null,
+  scope = "student",
+  category = "rules",
+  admin = false,
+}) {
+  const formData = new FormData();
+  formData.append("file", file);
+  if (title && title.trim()) formData.append("title", title.trim());
+  if (student_id && student_id.trim()) formData.append("student_id", student_id.trim());
+  if (scope) formData.append("scope", scope);
+  if (category) formData.append("category", category);
+
+  return apiRequest(`${API_BASE}/documents/scan-camera`, {
+    method: "POST",
+    body: formData,
+    admin,
+    student: !admin,
+  });
+}
+
+export function listDocuments({ student_id = null, scope = null } = {}) {
+  const qs = buildQuery({ student_id, scope });
+  const needsStudentAuth = scope === "student" || Boolean(student_id && String(student_id).trim());
+  return apiRequest(`${API_BASE}/documents/list${qs}`, { student: needsStudentAuth });
+}
+
+export function listStudentDocuments(student_id = null) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/documents/student${qs}`, { student: true });
+}
+
+export function getDocumentDetail(doc_id, student_id = null, { admin = false } = {}) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/documents/${encodeURIComponent(doc_id)}/detail${qs}`, {
+    admin,
+    student: !admin,
+  });
+}
+
+export function getDocumentFileUrl(doc_id, student_id = null) {
+  const qs = buildQuery({ student_id });
+  return `${API_BASE}/documents/${encodeURIComponent(doc_id)}/file${qs}`;
+}
+
+export function updateDocumentTitle(doc_id, title, student_id = null, { admin = false } = {}) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/documents/${encodeURIComponent(doc_id)}${qs}`, {
+    method: "PATCH",
+    body: { title },
+    admin,
+    student: !admin,
+  });
+}
+
+export function deleteDocument(doc_id, student_id = null, { admin = false } = {}) {
+  const qs = buildQuery({ student_id });
+  return apiRequest(`${API_BASE}/documents/${encodeURIComponent(doc_id)}${qs}`, {
+    method: "DELETE",
+    admin,
+    student: !admin,
+  });
+}
+
+export function restoreSeedDocuments() {
+  return apiRequest(`${API_BASE}/documents/restore-seed`, {
+    method: "POST",
+    admin: true,
+  });
+}
+
+/* ==========================================================================
+   Voice STT / TTS (/api/v1/voice/*)
+   ========================================================================== */
+
+export function transcribeAudio(audioBlob, filename = "recording.webm") {
+  const formData = new FormData();
+  formData.append("audio", audioBlob, filename);
+  return apiRequest(`${API_BASE}/voice/transcribe`, {
+    method: "POST",
+    body: formData,
+  });
+}
+
+export function getVoiceConfig() {
+  return apiRequest(`${API_BASE}/voice/config`);
+}

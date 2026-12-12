@@ -1,0 +1,497 @@
+@startuml
+skinparam shadowing false
+skinparam defaultFontName Arial
+skinparam roundcorner 8
+skinparam classAttributeIconSize 0
+left to right direction
+
+package "Mô hình Dữ liệu (app.models)" {
+  class StudentModel {
+    + student_id: str
+    + full_name: str
+    + faculty: Optional<str>
+    + role: str
+    + created_at: datetime
+    + last_active: datetime
+  }
+
+  class SessionMeta {
+    + session_id: str
+    + title: str
+    + is_pinned: bool
+    + created_at: datetime
+    + updated_at: datetime
+    + message_count: int
+    + student_id: Optional<str>
+    + is_deleted: bool
+    + deleted_at: Optional<datetime>
+    + days_remaining: Optional<int>
+  }
+
+  class ChatMessage {
+    + role: str
+    + content: str
+    + timestamp: datetime
+    + sources: List<dict>
+    + needs_human_review: bool
+    + escalation_reason: str
+    + do_tin_cay: Optional<float>
+  }
+
+  class SourceCitation {
+    + chunk_id: Optional<str>
+    + title: Optional<str>
+    + doc_title: Optional<str>
+    + article: Optional<str>
+    + clause: Optional<str>
+    + content: str
+    + filename: Optional<str>
+    + page_number: Optional<int>
+    + score: float
+    + source_type: str
+  }
+
+  class ChatRequest {
+    + session_id: str
+    + question: str
+    + top_k: int
+    + student_id: Optional<str>
+    + active_doc_ids: Optional<List<str>>
+    + search_mode: str
+  }
+
+  class ChatResponse {
+    + session_id: str
+    + answer: str
+    + sources: List<dict>
+    + can_nguoi_xu_ly: bool
+    + ly_do_chuyen_giao_vu: str
+    + do_tin_cay: Optional<float>
+    + timestamp: datetime
+  }
+
+  class AgentStructuredResponse {
+    + tra_loi: str
+    + can_nguoi_xu_ly: bool
+    + ly_do_chuyen_giao_vu: str
+    + do_tin_cay: float
+  }
+
+  class DocumentMetadata {
+    + doc_id: str
+    + filename: str
+    + title: Optional<str>
+    + article: Optional<str>
+    + clause: Optional<str>
+    + page_number: Optional<int>
+    + scope: str
+    + category: str
+    + student_id: Optional<str>
+    + section_path: Optional<str>
+    + chunk_index: int
+    + created_at: datetime
+  }
+
+  class DocumentChunk {
+    + chunk_id: str
+    + text: str
+    + embedding: Optional<List<float>>
+    + metadata: DocumentMetadata
+  }
+
+  class GradeScaleItem {
+    + grade: str
+    + min_score10: float
+    + max_score10: float
+    + gpa4: float
+    + label: str
+  }
+
+  class ScholarshipRules {
+    + min_credits: int
+    + xuat_sac_gpa: float
+    + xuat_sac_drl: int
+    + xuat_sac_reward: str
+    + gioi_gpa: float
+    + gioi_drl: int
+    + gioi_reward: str
+    + kha_gpa: float
+    + kha_drl: int
+    + kha_reward: str
+    + trung_binh_gpa: float
+    + warning_gpa_sem1: float
+    + warning_gpa_next: float
+    + warning_max_f_credits: int
+  }
+
+  class GpaConfigModel {
+    + config_id: str
+    + process_weight: int
+    + final_weight: int
+    + grade_scale: List<GradeScaleItem>
+    + scholarship_rules: ScholarshipRules
+    + updated_at: datetime
+  }
+
+  class HitlApprovalItem {
+    + request_id: str
+    + student_id: str
+    + action_type: str
+    + summary: str
+    + payload: dict
+    + status: str
+    + created_at: datetime
+    + reviewed_by: Optional<str>
+    + reviewed_at: Optional<datetime>
+    + review_note: str
+  }
+}
+
+package "Tầng Dữ liệu & Kho lưu trữ (app.db)" {
+  class MongoDBManager {
+    + client: Optional<AsyncIOMotorClient>
+    + db: Optional<AsyncIOMotorDatabase>
+    + connect(uri: Optional<str>, db_name: Optional<str>, timeout_ms: int): AsyncIOMotorDatabase
+    + close(): None
+    + health_check(timeout_seconds: float): dict
+    + get_database(): AsyncIOMotorDatabase
+  }
+
+  class ChatRepository {
+    + create_session(session_id: str, student_id: Optional<str>, title: Optional<str>, is_pinned: bool): SessionMeta
+    + save_message(session_id: str, role: str, content: str, sources: Optional<List<dict>>): bool
+    + get_history(session_id: str, limit: int): List<ChatMessage>
+    + list_sessions(limit: int, student_id: Optional<str>, status: str): List<SessionMeta>
+    + update_session(session_id: str, title: Optional<str>, is_pinned: Optional<bool>): Optional<SessionMeta>
+    + soft_delete_session(session_id: str): bool
+    + restore_session(session_id: str): Optional<SessionMeta>
+    + permanent_delete_session(session_id: str): bool
+    + authenticate_or_provision_student(student_id: str, pin: str): Optional<StudentModel>
+    + get_admin_stats(): AdminStatsResponse
+    + get_gpa_config(): GpaConfigModel
+    + update_gpa_config(config: GpaConfigModel): GpaConfigModel
+    + reset_gpa_config(): GpaConfigModel
+    + create_hitl_request(student_id: str, action_type: str, summary: str, payload: dict): dict
+    + list_hitl_requests(status_filter: Optional<str>, student_id: Optional<str>, limit: int): dict
+    + decide_hitl_request(request_id: str, decision: str, reviewed_by: str, review_note: str): tuple
+  }
+
+  class VectorRepository {
+    + insert_chunks(chunks: List<dict>, scope: str): int
+    + search_similar_chunks(query_vector: List<float>, top_k: int, query_text: str, student_id: Optional<str>, scope: str, categories: Optional<List<str>>): List<dict>
+    # _local_vector_search_fallback(query_vector: List<float>, top_k: int, query_text: str): List<dict>
+    + get_student_uploaded_context(student_id: Optional<str>, active_doc_ids: Optional<List<str>>, limit_chunks: int): List<dict>
+    + delete_by_doc_id(doc_id: str): int
+    + ping_vector_store(): dict
+  }
+
+  class QdrantVectorRepository {
+    - _ensured_collections: set
+    - _unhealthy_until: float
+    + ensure_ready(recreate: bool): None
+    + upsert_chunks_to_qdrant(chunks: List<dict>, is_student: bool, batch_size: int): dict
+    + insert_chunks(chunks: List<dict>, scope: str): int
+    + search_similar_chunks(query_vector: List<float>, top_k: int, query_text: str, student_id: Optional<str>, scope: str): List<dict>
+    + delete_vectors_by_doc_id(doc_id: str, scope: str): int
+    + sync_title_metadata(doc_id: str, new_title: str, scope: str): None
+    + ping_vector_store(): dict
+  }
+
+  class RoutingVectorRepository {
+    - _mongo_repo: VectorRepository
+    - _qdrant_repo: Optional<VectorRepository>
+    + active_repo(): VectorRepository
+    + get_student_uploaded_context(student_id: Optional<str>, active_doc_ids: Optional<List<str>>, limit_chunks: int): List<dict>
+    + insert_chunks(chunks: List<dict>, scope: str): int
+    + search_similar_chunks(query_vector: List<float>, top_k: int, query_text: str, student_id: Optional<str>, scope: str): List<dict>
+    + delete_by_doc_id(doc_id: str): int
+    + ensure_ready(recreate: bool): None
+    + ping_vector_store(): dict
+  }
+}
+
+package "Tầng Multi-Agent & Bảo mật (app.services.agent)" {
+  class ToolContext {
+    + student_id: Optional<str>
+    + session_id: Optional<str>
+    + is_admin: bool
+    + request_id: Optional<str>
+  }
+
+  class RouteDecision {
+    + route: str
+    + skip_rag: bool
+    + reason: str
+    + safe_reply: Optional<str>
+    + complexity: str
+    + selected_model: str
+    + target_agent: str
+  }
+
+  class AgentState {
+    + session_id: str
+    + question: str
+    + top_k: int
+    + student_id: Optional<str>
+    + active_doc_ids: List<str>
+    + search_mode: str
+    + is_admin: bool
+    + blocked: bool
+    + route: str
+    + complexity: str
+    + target_agent: str
+    + selected_model: str
+    + sources: List<dict>
+    + final_answer: str
+    + can_nguoi_xu_ly: bool
+    + do_tin_cay: float
+    + build_tool_context(): ToolContext
+  }
+
+  class AgentOrchestrator {
+    - _pipeline: RAGPipeline
+    - _init_state(session_id: str, question: str, top_k: int, student_id: Optional<str>): AgentState
+    - _step_input_guardrail(state: AgentState): bool
+    - _step_route_and_select_model(state: AgentState): RouteDecision
+    - _step_dispatch_sub_agent(state: AgentState): None
+    - _step_output_sanitize(state: AgentState, persist_strict: bool): None
+    + run_with_state(session_id: str, question: str, top_k: int): tuple
+    + run(session_id: str, question: str, top_k: int): ChatResponse
+    + run_stream(session_id: str, question: str, top_k: int): AsyncGenerator
+  }
+
+  abstract class BaseSubAgent {
+    + name: str
+    + description: str
+    + allowed_tools: tuple
+    + skip_rag: bool
+    + default_model_tier: str
+    + get_tool_names(): tuple
+    + get_gemini_tools(): List<Tool>
+    + select_model(decision: RouteDecision): str
+    + {abstract} execute(state: AgentState, pipeline: RAGPipeline): None
+    + {abstract} execute_stream(state: AgentState, pipeline: RAGPipeline): AsyncGenerator
+  }
+
+  class ChitchatSubAgent {
+    + name: str
+    + skip_rag: bool
+    + execute(state: AgentState, pipeline: RAGPipeline): None
+    + execute_stream(state: AgentState, pipeline: RAGPipeline): AsyncGenerator
+  }
+
+  class RegulationSubAgent {
+    + name: str
+    + allowed_tools: tuple
+    + execute(state: AgentState, pipeline: RAGPipeline): None
+    + execute_stream(state: AgentState, pipeline: RAGPipeline): AsyncGenerator
+  }
+
+  class StudentAuditSubAgent {
+    + name: str
+    + allowed_tools: tuple
+    + default_model_tier: str
+    + execute(state: AgentState, pipeline: RAGPipeline): None
+    + execute_stream(state: AgentState, pipeline: RAGPipeline): AsyncGenerator
+  }
+
+  interface BaseInjectionClassifier {
+    + predict(text: str): ClassificationResult
+  }
+
+  class LightweightMLInjectionClassifier {
+    + corpus_path: Path
+    - _idf: dict
+    - _nb_llr: dict
+    - _fit(injections: List<tuple>, benign: List<str>): None
+    + predict(text: str): ClassificationResult
+  }
+
+  class LLMGuardrailJudge {
+    + timeout_seconds: float
+    - _call_model(query: str): JudgeVerdict
+    + judge(text: str): JudgeVerdict
+  }
+
+  class PromptCacheEntry {
+    + cache_name: str
+    + prefix_hash: str
+    + model: str
+    + expires_at: float
+    + cached_tokens: int
+  }
+
+  class PromptCacheManager {
+    - _entries: dict
+    - _hits: int
+    - _misses: int
+    - _fallbacks: int
+    + compute_prefix_hash(model: str, system_prompt: str, static_prefix: str): str
+    + get_or_create_cache(model: str, system_prompt: str, static_prefix: str): Optional<str>
+    + invalidate(prefix_hash: Optional<str>): int
+    + invalidate_cache_name(cache_name: str): int
+    + get_stats(): dict
+  }
+}
+
+package "Tầng Dịch vụ AI, RAG & Hạ tầng (app.services & core)" {
+  class RAGPipeline {
+    + chat_repo: ChatRepository
+    + vector_repo: RoutingVectorRepository
+    + embedding_svc: EmbeddingService
+    + llm_svc: GeminiLLM
+    - _retrieve_cross_check_context(question: str, student_id: Optional<str>, active_doc_ids: List<str>): tuple
+    - _retrieve_and_rerank(question: str, top_k: int, student_id: Optional<str>, search_mode: str): tuple
+    - _prepare_rag_context(session_id: str, question: str, top_k: int): tuple
+    + query(session_id: str, question: str, top_k: int): ChatResponse
+    + query_stream(session_id: str, question: str, top_k: int): AsyncGenerator
+  }
+
+  class EmbeddingService {
+    + model: str
+    + expected_dim: int
+    + get_embedding(text: str): List<float>
+    + get_embeddings(texts: List<str>, batch_size: int): List<List<float>>
+  }
+
+  class LocalHybridReranker {
+    + cosine_weight: float
+    + keyword_weight: float
+    + rerank_chunks(query: str, chunks: List<dict>, top_n: int): List<dict>
+  }
+
+  class GeminiLLM {
+    + model: str
+    + static_prefix: str
+    - _build_contents(prompt: str, context: str, history: List<ChatMessage>): List<Content>
+    - _execute_function_calls(function_calls: List<dict>, ctx: ToolContext, log_meta: dict): Content
+    + generate_answer(prompt: str, context: str, history: List<ChatMessage>, structured_output: bool): str
+    + generate_stream(prompt: str, context: str, history: List<ChatMessage>): AsyncGenerator
+  }
+
+  class OCRService {
+    - _local_engine: Any
+    + preprocess_image_bytes(image_input: Any): bytes
+    - _tier2_rapid_ocr(img_bytes: bytes, label: str): Optional<str>
+    - _tier3_gemini_vision(jpeg_bytes: bytes, label: str): Optional<str>
+    + extract_text_from_pdf(file_path: Path): str
+    + extract_text_from_docx(file_path: Path): dict
+    + extract_text_from_image(image_path: Path): str
+    + extract_document(file_path: Path): dict
+  }
+
+  class VoiceService {
+    + model: str
+    + transcribe_audio(audio_bytes: bytes, mime_type: str): str
+    + synthesize_speech_info(text: str): dict
+  }
+
+  class RecursiveCharacterTextSplitter {
+    + chunk_size: int
+    + chunk_overlap: int
+    + separators: List<str>
+    + split_text(text: str): List<str>
+  }
+
+  class RegExTextSplitter {
+    + chunk_size: int
+    + chunk_overlap: int
+    + fallback_splitter: RecursiveCharacterTextSplitter
+    + split_document(text: str, doc_id: str, filename: str, scope: str): List<DocumentChunk>
+  }
+
+  class GeminiKeyManager {
+    - _keys: List<str>
+    - _cooldowns: dict
+    - _clients: dict
+    + get_next_key(): str
+    + get_backup_key(failed_key: Optional<str>, exc: Optional<Exception>): str
+    + mark_cooldown(api_key: str, cooldown_seconds: Optional<float>): None
+    + mark_success(api_key: str): None
+    + handle_api_error(api_key: str, exc: Exception): str
+    + get_client(api_key: Optional<str>): Any
+    + get_status(): dict
+  }
+
+  class SlidingWindowLoginRateLimiter {
+    + max_failures: int
+    + window_seconds: int
+    - _attempts: dict
+    + check(client_ip: str, endpoint: str): Optional<int>
+    + record_failure(client_ip: str, endpoint: str): int
+    + record_success(client_ip: str, endpoint: str): None
+  }
+
+  class LocalJsonlSpanProcessor {
+    + trace_file: Path
+    + max_bytes: int
+    + backup_count: int
+    + serialize_span(span: Any): dict
+    + on_start(span: Any, parent_context: Optional<Any>): None
+    + on_end(span: Any): None
+    + force_flush(timeout_millis: int): bool
+    + shutdown(): None
+  }
+}
+
+' Quan hệ mô hình dữ liệu
+DocumentChunk *-- "1" DocumentMetadata
+GpaConfigModel *-- "1..*" GradeScaleItem
+GpaConfigModel *-- "1" ScholarshipRules
+ChatMessage o-- "0..*" SourceCitation
+ChatResponse o-- "0..*" SourceCitation
+StudentModel "1" -- "0..*" SessionMeta : sở hữu >
+SessionMeta "1" *-- "0..*" ChatMessage : chứa >
+StudentModel "1" -- "0..*" HitlApprovalItem : gửi yêu cầu >
+
+' Quan hệ tầng dữ liệu
+VectorRepository <|-- QdrantVectorRepository
+RoutingVectorRepository o-- "1" VectorRepository : _mongo_repo
+RoutingVectorRepository o-- "0..1" QdrantVectorRepository : _qdrant_repo
+ChatRepository ..> MongoDBManager : sử dụng
+VectorRepository ..> MongoDBManager : sử dụng
+ChatRepository ..> SessionMeta : quản lý
+ChatRepository ..> StudentModel : xác thực
+ChatRepository ..> GpaConfigModel : cấu hình
+ChatRepository ..> HitlApprovalItem : lưu HITL
+VectorRepository ..> DocumentChunk : truy xuất
+
+' Quan hệ Multi-Agent & Bảo mật
+BaseSubAgent <|-- ChitchatSubAgent
+BaseSubAgent <|-- RegulationSubAgent
+BaseSubAgent <|-- StudentAuditSubAgent
+BaseInjectionClassifier <|.. LightweightMLInjectionClassifier
+PromptCacheManager *-- "0..*" PromptCacheEntry : quản lý
+
+AgentOrchestrator --> "1" RAGPipeline : điều phối
+AgentOrchestrator ..> AgentState : tạo và cập nhật
+AgentOrchestrator ..> RouteDecision : định tuyến
+AgentOrchestrator ..> BaseSubAgent : ủy quyền
+AgentOrchestrator ..> LightweightMLInjectionClassifier : kiểm tra đầu vào
+AgentOrchestrator ..> LLMGuardrailJudge : kiểm duyệt vùng xám
+AgentOrchestrator ..> AgentStructuredResponse : xác thực đầu ra
+AgentState *-- "1" ToolContext : build_tool_context
+AgentState o-- "0..1" RouteDecision : route_decision
+AgentOrchestrator ..> ChatRequest : tiếp nhận
+AgentOrchestrator ..> ChatResponse : trả về
+
+' Quan hệ dịch vụ RAG, LLM & Hạ tầng
+RAGPipeline --> "1" ChatRepository : chat_repo
+RAGPipeline --> "1" RoutingVectorRepository : vector_repo
+RAGPipeline --> "1" EmbeddingService : embedding_svc
+RAGPipeline --> "1" GeminiLLM : llm_svc
+RAGPipeline ..> LocalHybridReranker : xếp hạng lại
+RAGPipeline ..> OCRService : tự sửa chunk lỗi
+RAGPipeline ..> RegExTextSplitter : tách đoạn lại
+
+RegExTextSplitter *-- "1" RecursiveCharacterTextSplitter : fallback_splitter
+RegExTextSplitter ..> DocumentChunk : tạo ra
+
+GeminiLLM --> "1" PromptCacheManager : sử dụng
+GeminiLLM --> "1" GeminiKeyManager : xoay vòng key
+GeminiLLM ..> ToolContext : truyền vào tool
+EmbeddingService --> "1" GeminiKeyManager : gọi API
+OCRService --> "1" GeminiKeyManager : Tier 3 Vision
+VoiceService --> "1" GeminiKeyManager : STT Gemini
+LLMGuardrailJudge --> "1" GeminiKeyManager : gọi Judge
+@enduml

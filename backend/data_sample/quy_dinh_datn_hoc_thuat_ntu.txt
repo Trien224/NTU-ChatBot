@@ -1,0 +1,58 @@
+BỘ GIÁO DỤC VÀ ĐÀO TẠO
+TRƯỜNG ĐẠI HỌC NGUYỄN TRÃI
+Số: 312/QĐ-ĐHNT-ĐT
+
+CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+Độc lập - Tự do - Hạnh phúc
+Hà Nội, ngày 25 tháng 08 năm 2024
+
+QUY ĐỊNH THỰC TẬP TỐT NGHIỆP, ĐỒ ÁN / KHÓA LUẬN TỐT NGHIỆP VÀ CHUẨN TRÌNH BÀY HỌC THUẬT
+TẠI TRƯỜNG ĐẠI HỌC NGUYỄN TRÃI
+(Tra cứu và nộp lưu chiểu học thuật tại Cổng Thư viện số: https://dlib.daihocnguyentrai.edu.vn/home)
+
+CHƯƠNG I: QUY ĐỊNH VỀ THỰC TẬP TỐT NGHIỆP (TTTN)
+
+Điều 1. Mục đích và thời gian tổ chức thực tập tốt nghiệp
+1. Thực tập tốt nghiệp là học phần bắt buộc thuộc khối kiến thức chuyên nghiệp cuối khóa, nhằm giúp sinh viên củng cố kiến thức lý thuyết, tiếp cận môi trường doanh nghiệp thực tế theo triết lý "Thực học - Thực hành - Thực danh - Thực nghiệp".
+2. Thời gian thực tập tốt nghiệp: Được tổ chức trong học kỳ cuối của khóa học, kéo dài từ 8 đến 12 tuần làm việc toàn thời gian tại cơ quan, doanh nghiệp đối tác của NTU hoặc đơn vị sinh viên tự liên hệ có sự phê duyệt của Khoa chuyên môn.
+3. Hồ sơ thực tập tốt nghiệp bao gồm: Giấy tiếp nhận thực tập của cơ quan tiếp nhận; Sổ nhật ký thực tập có xác nhận hàng tuần; Phiếu đánh giá kết quả thực tập của cán bộ hướng dẫn tại doanh nghiệp có ký tên và đóng dấu tròn; Báo cáo chuyên đề thực tập tốt nghiệp.
+
+CHƯƠNG II: ĐIỀU KIỆN GIAO ĐỀ TÀI VÀ THỰC HIỆN ĐỒ ÁN / KHÓA LUẬN TỐT NGHIỆP (ĐATN/KLTN)
+
+Điều 2. Điều kiện được giao làm Đồ án / Khóa luận tốt nghiệp
+1. Sinh viên được đăng ký nhận đề tài làm Đồ án tốt nghiệp (khối ngành Kỹ thuật, Công nghệ, Thiết kế, Kiến trúc) hoặc Khóa luận tốt nghiệp (khối ngành Kinh tế, Truyền thông, Ngôn ngữ, Du lịch) khi thỏa mãn các điều kiện sau:
+a) Tích lũy tối thiểu 85% tổng số tín chỉ của chương trình đào tạo ngành theo học;
+b) Điểm trung bình chung tích lũy (ĐTBCTL) tính đến thời điểm xét giao đề tài đạt từ 2.00 trở lên theo thang điểm 4;
+c) Đã hoàn thành và đạt các học phần cơ sở ngành và chuyên ngành tiên quyết theo quy định của Khoa;
+d) Không trong thời gian bị cảnh báo học vụ và không bị kỷ luật từ mức khiển trách trở lên.
+2. Sinh viên không đủ điều kiện làm ĐATN/KLTN sẽ phải đăng ký học các học phần chuyên môn thay thế tốt nghiệp (tổng khối lượng từ 6 đến 10 tín chỉ) theo danh mục học phần do Hiệu trưởng ban hành.
+
+Điều 3. Quy trình đăng ký và phân công Giảng viên hướng dẫn
+1. Sinh viên đăng ký tên đề tài và giảng viên hướng dẫn (GVHD) trực tuyến qua Cổng đào tạo Nhà trường (https://daihocnguyentrai.edu.vn) trước thời điểm bắt đầu học kỳ tốt nghiệp 02 tuần.
+2. Mỗi sinh viên được phân công 01 giảng viên hướng dẫn chính. Sinh viên có trách nhiệm gặp GVHD định kỳ hàng tuần, báo cáo tiến độ và tiếp thu các định hướng học thuật của GVHD.
+
+CHƯƠNG III: QUY CÁCH TRÌNH BÀY BÁO CÁO HỌC THUẬT & TRÍCH DẪN TÀI LIỆU
+
+Điều 4. Quy cách định dạng văn bản báo cáo ĐATN/KLTN
+1. Báo cáo được soạn thảo trên phần mềm xử lý văn bản (Microsoft Word hoặc LaTeX), in trên một mặt giấy trắng khổ A4 (210 x 297 mm).
+2. Định lề trang: Lề trên 2.0 cm; Lề dưới 2.0 cm; Lề trái 3.5 cm (để đóng bìa); Lề phải 2.0 cm.
+3. Phông chữ: Sử dụng phông chữ Times New Roman (Unicode), cỡ chữ 13pt hoặc 14pt cho phần nội dung, mật độ chữ bình thường, không nén hoặc dãn khoảng cách chữ. Dãn dòng đặt ở chế độ 1.5 lines; dãn đoạn Before 3pt, After 3pt.
+4. Đánh số trang: Đánh số trang ở giữa phần chân trang (footer). Các trang trước phần Mở đầu (Lời cảm ơn, Mục lục, Danh mục bảng biểu, từ viết tắt) đánh số bằng chữ số La Mã thường (i, ii, iii...). Toàn bộ phần nội dung từ Mở đầu đến hết Kết luận đánh số bằng chữ số Ả Rập (1, 2, 3...).
+
+Điều 5. Chuẩn trích dẫn tài liệu tham khảo khoa học
+1. Khối ngành Kỹ thuật - Công nghệ Thông tin: Áp dụng chuẩn trích dẫn IEEE (Institute of Electrical and Electronics Engineers). Tài liệu trích dẫn được đánh số theo thứ tự xuất hiện trong bài trong ngoặc vuông, ví dụ: [1], [2].
+2. Khối ngành Kinh tế, Quản trị, Xã hội và Ngôn ngữ: Áp dụng chuẩn trích dẫn APA (American Psychological Association) ấn bản thứ 7th. Trích dẫn trong bài theo định dạng (Tác giả, Năm xuất bản), ví dụ: (Nguyễn Văn A, 2024).
+3. Nguyên tắc trung thực học thuật: Mọi ý tưởng, số liệu, đoạn văn trích dẫn từ công trình khác đều phải ghi rõ nguồn gốc. Tỷ lệ trùng lặp văn bản tối đa cho phép là dưới 20% khi kiểm tra qua hệ thống kiểm tra đạo văn của Nhà trường trên Thư viện số DLib (https://dlib.daihocnguyentrai.edu.vn/home). Sinh viên có tỷ lệ trùng lặp trên 20% sẽ bị đình chỉ bảo vệ tốt nghiệp.
+
+CHƯƠNG IV: HỘI ĐỒNG BẢO VỆ VÀ NỘP LƯU CHIỂU LÊN THƯ VIỆN SỐ DLIB NTU
+
+Điều 6. Điều kiện được bảo vệ trước Hội đồng chấm tốt nghiệp
+1. Hoàn thành toàn văn báo cáo ĐATN/KLTN đúng hạn quy định.
+2. Được Giảng viên hướng dẫn viết nhận xét đồng ý cho bảo vệ (Điểm đánh giá của GVHD đạt từ 5.0/10 trở lên).
+3. Đạt yêu cầu kiểm tra trùng lặp học thuật dưới 20%.
+
+Điều 7. Quy định nộp lưu chiểu lên Cổng Thư viện số DLib NTU
+1. Trong vòng 10 ngày sau buổi bảo vệ chính thức, sinh viên có trách nhiệm chỉnh sửa toàn bộ nội dung báo cáo theo kết luận và góp ý của Hội đồng chấm tốt nghiệp.
+2. Nộp 01 bản in bìa cứng mạ chữ vàng có chữ ký xác nhận của GVHD và Chủ tịch Hội đồng về Phòng Quản lý Đào tạo.
+3. Bắt buộc nộp 01 bản mềm định dạng PDF toàn văn (kèm tệp đính kèm mã nguồn, bản vẽ nếu có) lên Cổng Thư viện số DLib NTU tại địa chỉ: https://dlib.daihocnguyentrai.edu.vn/home.
+4. Chỉ khi có Giấy xác nhận đã hoàn thành nộp lưu chiểu của Thư viện số DLib, sinh viên mới đủ điều kiện được công nhận tốt nghiệp và nhận bằng Cử nhân/Kỹ sư Đại học Nguyễn Trãi.

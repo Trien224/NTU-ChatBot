@@ -1,44 +1,349 @@
 """Chat API endpoints for RAG-powered regulations inquiry and session history."""
-import logging
-from typing import Any, Dict, List, Optional
 import html
-from fastapi import APIRouter, HTTPException, Query, Response, status
+import json
+from typing import Any, AsyncGenerator, Dict, Optional, Tuple
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status as http_status
 from fastapi.responses import StreamingResponse
-from app.db.repositories.chat_repo import ChatRepository
+from app.core.logging import get_logger, request_id_ctx
+from app.core.security import (
+    is_admin_request,
+    require_admin,
+    resolve_student_or_admin,
+    sanitize_content_disposition_filename,
+)
+from app.core.telemetry import start_span
+from app.db.repositories.chat_repo import chat_repo
 from app.models.chat_model import (
+    AdminStatsResponse,
     ChatHistoryResponse,
     ChatRequest,
     ChatResponse,
+    GpaConfigModel,
     SessionListResponse,
     SessionMetadata,
     SessionUpdateRequest,
 )
-from app.services.ai.rag_pipeline import rag_pipeline
+from app.services.agent.orchestrator import agent_orchestrator
+from app.services.rag.rag_pipeline import rag_pipeline
 
-logger = logging.getLogger(__name__)
+logger = get_logger(__name__)
 
 router = APIRouter()
-chat_repo = ChatRepository()
+
+
+def _resolve_current_user(
+    http_request: Request,
+    requested_student_id: Optional[str],
+    *,
+    require_auth: bool = False,
+) -> Tuple[Optional[str], bool]:
+    """Resolve authenticated student_id and admin status from server-verified tokens."""
+    return resolve_student_or_admin(
+        http_request,
+        requested_student_id=requested_student_id,
+        require_auth=require_auth,
+    )
+
+
+def _build_turn_span_attrs(
+    payload: ChatRequest,
+    resolved_student_id: Optional[str],
+    *,
+    stream: bool,
+) -> Dict[str, Any]:
+    """Build non-sensitive root OpenTelemetry attributes for a single chat turn."""
+    return {
+        "request_id": request_id_ctx.get(),
+        "session_id": payload.session_id,
+        "student_id": resolved_student_id or "anonymous",
+        "search_mode": payload.search_mode,
+        "question_length": len(payload.question or ""),
+        "stream": stream,
+    }
+
+
+async def _verify_session_access(
+    request: Request,
+    session_id: str,
+    student_id: Optional[str],
+    require_exists: bool = True,
+) -> Optional[SessionMetadata]:
+    """Enforce signed-token authentication, session existence, and ownership checks."""
+    verified_sid, is_admin = resolve_student_or_admin(
+        request,
+        requested_student_id=student_id,
+        require_auth=True,
+    )
+
+    sess = await chat_repo.get_session(session_id)
+    if not sess:
+        if require_exists:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail=f"Không tìm thấy phiên trò chuyện {session_id}.",
+            )
+        return None
+
+    if is_admin:
+        return sess
+
+    if sess.student_id != verified_sid:
+        logger.warning(
+            "Cross-student session access denied for session %s",
+            session_id,
+            extra={
+                "stage": "authz",
+                "event": "authz_session_access_denied",
+                "status": "error",
+                "meta": {
+                    "session_id": session_id,
+                    "verified_student_id": verified_sid,
+                },
+            },
+        )
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="Bạn không có quyền truy cập phiên trò chuyện của sinh viên khác.",
+        )
+    return sess
+
+
+async def _enforce_chat_session_ownership(
+    session_id: str,
+    resolved_student_id: Optional[str],
+    is_admin: bool,
+    *,
+    channel: str,
+) -> None:
+    """Block anonymous or cross-student writes to an existing student-owned session."""
+    existing = await chat_repo.get_session(session_id)
+    if (
+        existing
+        and existing.student_id
+        and not is_admin
+        and (resolved_student_id is None or existing.student_id != resolved_student_id)
+    ):
+        logger.warning(
+            "Cross-student or anonymous chat %s access denied for session %s",
+            channel,
+            session_id,
+            extra={
+                "stage": "authz",
+                "event": "authz_session_hijack_denied",
+                "status": "error",
+                "meta": {
+                    "session_id": session_id,
+                    "is_admin": False,
+                    "is_anonymous": resolved_student_id is None,
+                },
+            },
+        )
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="Bạn không có quyền gửi tin nhắn vào phiên của sinh viên khác.",
+        )
+
+
+@router.get(
+    "/admin-stats",
+    response_model=AdminStatsResponse,
+    summary="Thống kê hệ thống cho Admin Dashboard",
+    description="Truy xuất tổng số văn bản quy chế, tổng vector chunks, tổng sinh viên trong hệ thống và tổng số phiên hội thoại.",
+)
+async def get_admin_stats_endpoint(_: Dict[str, Any] = Depends(require_admin)) -> AdminStatsResponse:
+    """Retrieve administrative metrics across all collections."""
+    try:
+        return await chat_repo.get_admin_stats()
+    except Exception as exc:
+        logger.error("Error fetching admin stats: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Lỗi khi lấy thống kê hệ thống từ cơ sở dữ liệu: {str(exc)}",
+        ) from exc
+
+
+@router.get(
+    "/admin-overview-details",
+    summary="Chi tiết danh sách sinh viên và phiên tư vấn gần đây cho Admin Inspection Modal",
+    description="Truy xuất danh sách sinh viên đã đăng ký và các phiên tư vấn gần đây trực tiếp từ MongoDB.",
+)
+async def get_admin_overview_details_endpoint(
+    limit: int = Query(default=50, ge=1, le=200, description="Giới hạn số bản ghi"),
+    _: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Retrieve list of registered students and recent chat sessions for admin inspection."""
+    try:
+        return await chat_repo.get_admin_overview_details(limit=limit)
+    except Exception as exc:
+        logger.error("Error fetching admin overview details: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi lấy dữ liệu chi tiết quản trị: {str(exc)}",
+        ) from exc
+
+
+@router.get(
+    "/sessions/export-json",
+    summary="Xuất toàn bộ lịch sử phiên và tin nhắn của sinh viên thành file JSON Backup",
+    description="Nhận MSSV (student_id) và xuất toàn bộ lịch sử phiên kèm tin nhắn ra file tải về NTU_Backup_{student_id}.json.",
+)
+async def export_sessions_json(
+    request: Request,
+    student_id: str = Query("all", description="Mã số sinh viên (MSSV) cần trích xuất backup, hoặc 'all' (chỉ Admin)"),
+) -> Response:
+    """Export complete sessions and messages into a downloadable JSON file."""
+    try:
+        clean_sid = student_id.strip() if student_id and student_id.strip() else "all"
+        if clean_sid.lower() == "all":
+            _, is_admin = resolve_student_or_admin(request, requested_student_id=None, require_auth=True)
+            if not is_admin:
+                raise HTTPException(
+                    status_code=http_status.HTTP_403_FORBIDDEN,
+                    detail="Chỉ Giáo vụ mới có quyền xuất dữ liệu sao lưu toàn hệ thống.",
+                )
+            export_sid: Optional[str] = None
+        else:
+            verified_sid, is_admin = resolve_student_or_admin(
+                request,
+                requested_student_id=clean_sid,
+                require_auth=True,
+            )
+            export_sid = clean_sid if is_admin else verified_sid
+
+        backup_data = await chat_repo.export_student_data(student_id=export_sid)
+        json_bytes = json.dumps(backup_data, ensure_ascii=False, indent=2).encode("utf-8")
+        safe_stem = sanitize_content_disposition_filename(clean_sid, fallback="backup")
+        filename = f"NTU_Backup_{safe_stem}.json"
+
+        return Response(
+            content=json_bytes,
+            media_type="application/json; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Content-Type": "application/json; charset=utf-8",
+            },
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error exporting sessions JSON: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi xuất dữ liệu JSON Backup: {str(exc)}",
+        ) from exc
+
+
+@router.post(
+    "/sessions/import-json",
+    summary="Nhập và khôi phục dữ liệu lịch sử từ file JSON Backup",
+    description="Khôi phục toàn bộ phiên và tin nhắn từ tệp sao lưu JSON hoặc payload JSON vào MongoDB.",
+)
+async def import_sessions_json(request: Request) -> Dict[str, Any]:
+    """Import sessions and messages from backup file or JSON payload."""
+    try:
+        verified_base_sid, is_admin = resolve_student_or_admin(
+            request,
+            requested_student_id=None,
+            require_auth=True,
+        )
+
+        data: Any = None
+        target_sid: Optional[str] = None
+        content_type = request.headers.get("content-type", "").lower()
+
+        if "multipart/form-data" in content_type:
+            form = await request.form()
+            file_obj = form.get("file")
+            sid_val = form.get("student_id")
+            if sid_val and isinstance(sid_val, str) and sid_val.strip():
+                target_sid = sid_val.strip()
+            if file_obj and hasattr(file_obj, "read"):
+                content = await file_obj.read()
+                data = json.loads(content.decode("utf-8"))
+        else:
+            body_bytes = await request.body()
+            if body_bytes:
+                parsed = json.loads(body_bytes.decode("utf-8"))
+                if isinstance(parsed, dict) and "payload" in parsed:
+                    data = parsed.get("payload")
+                    target_sid = parsed.get("student_id")
+                elif isinstance(parsed, dict) and "backup_data" in parsed:
+                    data = parsed.get("backup_data")
+                    target_sid = parsed.get("student_id")
+                else:
+                    data = parsed
+
+        if not target_sid and request.query_params.get("student_id"):
+            target_sid = request.query_params.get("student_id").strip()
+
+        verified_sid, is_admin = resolve_student_or_admin(
+            request,
+            requested_student_id=target_sid,
+            require_auth=True,
+        )
+        effective_sid = target_sid if is_admin else (verified_sid or verified_base_sid)
+
+        if not data:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Vui lòng cung cấp tệp JSON sao lưu (.json) hoặc payload JSON.",
+            )
+
+        if not isinstance(data, dict):
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Cấu trúc tệp sao lưu JSON phải là một đối tượng JSON hợp lệ (dict).",
+            )
+
+        result = await chat_repo.import_student_data(
+            backup_data=data,
+            student_id=effective_sid,
+            is_admin=is_admin,
+        )
+        return result
+    except json.JSONDecodeError as err:
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail=f"Tệp sao lưu không đúng định dạng JSON: {str(err)}",
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error importing sessions JSON: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi khôi phục dữ liệu từ file sao lưu: {str(exc)}",
+        ) from exc
 
 
 @router.get(
     "/sessions",
     response_model=SessionListResponse,
     summary="Lấy danh sách các cuộc trò chuyện",
-    description="Truy xuất danh sách lịch sử hội thoại, ưu tiên các phiên được Ghim (is_pinned: True) lên trước. Hỗ trợ lọc theo student_id.",
+    description="Truy xuất danh sách lịch sử hội thoại, hỗ trợ phân loại theo trạng thái (active, trash, all) và lọc theo student_id.",
 )
 async def list_chat_sessions(
+    request: Request,
     limit: int = 50,
     student_id: Optional[str] = Query(None, description="Mã số sinh viên để lọc lịch sử riêng"),
+    status: str = Query("active", pattern="^(active|trash|all)$", description="Trạng thái phiên: active (mặc định), trash (Thùng rác), all (Tất cả)"),
 ) -> SessionListResponse:
-    """Retrieve all available chat sessions ordered by pinned status and updated_at."""
+    """Retrieve chat sessions scoped strictly to the authenticated student (or filtered by Admin)."""
+    verified_sid, is_admin = resolve_student_or_admin(
+        request,
+        requested_student_id=student_id,
+        require_auth=True,
+    )
+    effective_sid = (
+        student_id.strip() if is_admin and student_id and student_id.strip() else verified_sid
+    )
     try:
-        sessions = await chat_repo.list_sessions(limit=limit, student_id=student_id)
+        sessions = await chat_repo.list_sessions(limit=limit, student_id=effective_sid, status=status)
         return SessionListResponse(total_sessions=len(sessions), sessions=sessions)
     except Exception as exc:
         logger.error("Error listing chat sessions: %s", exc, exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Lỗi khi lấy danh sách cuộc trò chuyện: {str(exc)}",
         ) from exc
 
@@ -49,17 +354,23 @@ async def list_chat_sessions(
     summary="Đổi tên hoặc ghim/bỏ ghim cuộc trò chuyện",
     description="Cập nhật tiêu đề hiển thị hoặc trạng thái Ghim của một phiên chat cụ thể.",
 )
-async def update_chat_session(session_id: str, request: SessionUpdateRequest) -> SessionMetadata:
+async def update_chat_session(
+    session_id: str,
+    body: SessionUpdateRequest,
+    request: Request,
+    student_id: Optional[str] = Query(None, description="Mã số sinh viên sở hữu phiên"),
+) -> SessionMetadata:
     """Update title or pinned status of a session."""
     try:
+        await _verify_session_access(request, session_id=session_id, student_id=student_id, require_exists=True)
         updated = await chat_repo.update_session(
             session_id=session_id,
-            title=request.title,
-            is_pinned=request.is_pinned,
+            title=body.title,
+            is_pinned=body.is_pinned,
         )
         if not updated:
             raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
+                status_code=http_status.HTTP_404_NOT_FOUND,
                 detail=f"Không tìm thấy phiên trò chuyện {session_id}.",
             )
         return updated
@@ -68,7 +379,7 @@ async def update_chat_session(session_id: str, request: SessionUpdateRequest) ->
     except Exception as exc:
         logger.error("Error updating session %s: %s", session_id, exc, exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Lỗi khi cập nhật phiên trò chuyện: {str(exc)}",
         ) from exc
 
@@ -78,11 +389,15 @@ async def update_chat_session(session_id: str, request: SessionUpdateRequest) ->
     summary="Xuất toàn bộ nội dung cuộc trò chuyện thành file Word (.doc)",
     description="Tạo và tải về file Microsoft Word (.doc) chứa toàn bộ câu hỏi, câu trả lời và bảng trích dẫn căn cứ pháp lý.",
 )
-async def export_session_word(session_id: str) -> Response:
+async def export_session_word(
+    session_id: str,
+    request: Request,
+    student_id: Optional[str] = Query(None, description="Mã số sinh viên sở hữu phiên"),
+) -> Response:
     """Export complete session conversation into standard Microsoft Word (.doc) document."""
     try:
+        session_info = await _verify_session_access(request, session_id=session_id, student_id=student_id, require_exists=True)
         messages = await chat_repo.get_history(session_id=session_id, limit=200)
-        session_info = await chat_repo.get_session(session_id)
         session_title = session_info.title if session_info else "Tư vấn Quy chế Học vụ NTU"
         created_time = session_info.created_at.strftime("%d/%m/%Y %H:%M") if session_info else "Hôm nay"
 
@@ -239,7 +554,8 @@ body {{
 </body>
 </html>"""
 
-        clean_filename = f"NTU_EduBot_TuVanHocVu_{session_id[:12]}.doc"
+        safe_stem = sanitize_content_disposition_filename(session_id[:12], fallback="session")
+        clean_filename = f"NTU_EduBot_TuVanHocVu_{safe_stem}.doc"
         return Response(
             content=word_document_content.encode("utf-8"),
             media_type="application/msword; charset=utf-8",
@@ -248,15 +564,14 @@ body {{
                 "Content-Type": "application/msword; charset=utf-8",
             },
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Error exporting Word document for session %s: %s", session_id, exc, exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Lỗi khi xuất file Word: {str(exc)}",
         ) from exc
-
-
-
 
 
 @router.post(
@@ -264,21 +579,32 @@ body {{
     summary="Hỏi đáp quy chế dạng Server-Sent Events (SSE)",
     description="Stream trực tiếp câu trả lời từng token kèm sự kiện trích dẫn nguồn văn bản (sources).",
 )
-async def chat_stream_endpoint(request: ChatRequest) -> StreamingResponse:
-    """Stream response tokens using Server-Sent Events (SSE).
-
-    Args:
-        request: ChatRequest payload containing session_id, question, and top_k.
-
-    Returns:
-        StreamingResponse: SSE stream formatted with event and data lines.
-    """
+async def chat_stream_endpoint(payload: ChatRequest, http_request: Request) -> StreamingResponse:
+    """Stream response tokens using Server-Sent Events (SSE)."""
     try:
-        event_generator = rag_pipeline.query_stream(
-            session_id=request.session_id,
-            question=request.question,
-            top_k=request.top_k,
+        resolved_student_id, is_admin = _resolve_current_user(http_request, payload.student_id)
+        await _enforce_chat_session_ownership(
+            payload.session_id,
+            resolved_student_id,
+            is_admin,
+            channel="stream",
         )
+
+        event_generator = agent_orchestrator.run_stream(
+            session_id=payload.session_id,
+            question=payload.question,
+            top_k=payload.top_k,
+            student_id=resolved_student_id,
+            active_doc_ids=payload.active_doc_ids,
+            search_mode=payload.search_mode,
+            is_admin=is_admin,
+        )
+        turn_attrs = _build_turn_span_attrs(payload, resolved_student_id, stream=True)
+
+        async def _traced_event_stream() -> AsyncGenerator[str, None]:
+            with start_span("chat.stream", attributes=turn_attrs, is_root_turn=True):
+                async for chunk in event_generator:
+                    yield chunk
 
         headers = {
             "Content-Type": "text/event-stream; charset=utf-8",
@@ -288,44 +614,61 @@ async def chat_stream_endpoint(request: ChatRequest) -> StreamingResponse:
         }
 
         return StreamingResponse(
-            event_generator,
+            _traced_event_stream(),
             media_type="text/event-stream",
             headers=headers,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Error in chat stream endpoint: %s", exc, exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Lỗi khi xử lý hội thoại streaming: {str(exc)}",
         ) from exc
 
 
+@router.post(
+    "",
+    response_model=ChatResponse,
+    summary="Hỏi đáp quy chế trả lời một lần (Alias)",
+    description="Alias tương thích của /api/v1/chat/message trả về đầy đủ Structured Output.",
+)
 @router.post(
     "/message",
     response_model=ChatResponse,
     summary="Hỏi đáp quy chế trả lời một lần (Non-streaming)",
     description="Xử lý toàn bộ quy trình RAG và trả về câu trả lời hoàn chỉnh kèm danh mục trích dẫn.",
 )
-async def chat_message_endpoint(request: ChatRequest) -> ChatResponse:
-    """Non-streaming chat endpoint returning a complete synthesized answer.
-
-    Args:
-        request: ChatRequest payload.
-
-    Returns:
-        ChatResponse: Structured response including session_id, answer, and sources.
-    """
+async def chat_message_endpoint(payload: ChatRequest, http_request: Request) -> ChatResponse:
+    """Non-streaming chat endpoint returning a complete synthesized answer."""
     try:
-        response = await rag_pipeline.query(
-            session_id=request.session_id,
-            question=request.question,
-            top_k=request.top_k,
+        resolved_student_id, is_admin = _resolve_current_user(http_request, payload.student_id)
+        await _enforce_chat_session_ownership(
+            payload.session_id,
+            resolved_student_id,
+            is_admin,
+            channel="message",
         )
+
+        turn_attrs = _build_turn_span_attrs(payload, resolved_student_id, stream=False)
+        with start_span("chat.turn", attributes=turn_attrs, is_root_turn=True):
+            response = await agent_orchestrator.run(
+                session_id=payload.session_id,
+                question=payload.question,
+                top_k=payload.top_k,
+                student_id=resolved_student_id,
+                active_doc_ids=payload.active_doc_ids,
+                search_mode=payload.search_mode,
+                is_admin=is_admin,
+            )
         return response
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Error in chat message endpoint: %s", exc, exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Lỗi khi xử lý hội thoại: {str(exc)}",
         ) from exc
 
@@ -336,86 +679,288 @@ async def chat_message_endpoint(request: ChatRequest) -> ChatResponse:
     summary="Lấy lịch sử hội thoại của một phiên",
     description="Truy xuất toàn bộ danh sách câu hỏi và câu trả lời trong phiên chat theo thứ tự thời gian.",
 )
-async def get_chat_history(session_id: str) -> ChatHistoryResponse:
-    """Retrieve chronological chat history for the given session.
-
-    Args:
-        session_id: Conversation session identifier.
-
-    Returns:
-        ChatHistoryResponse: Session ID and list of past messages.
-    """
+async def get_chat_history(
+    session_id: str,
+    request: Request,
+    student_id: Optional[str] = Query(None, description="Mã số sinh viên sở hữu phiên"),
+) -> ChatHistoryResponse:
+    """Retrieve chronological chat history for the given session."""
     try:
+        await _verify_session_access(request, session_id=session_id, student_id=student_id, require_exists=False)
         messages = await chat_repo.get_history(session_id=session_id, limit=50)
         return ChatHistoryResponse(
             session_id=session_id,
             total_messages=len(messages),
             messages=messages,
         )
-    except Exception as exc:
-        logger.error("Error fetching history for session %s: %s", session_id, exc, exc_info=True)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi truy xuất lịch sử phiên chat: {str(exc)}",
-        ) from exc
-
-
-@router.delete(
-    "/history/{session_id}",
-    summary="Xóa lịch sử hội thoại của một phiên",
-    description="Xóa toàn bộ các tin nhắn đã lưu thuộc phiên chat tương ứng.",
-)
-async def clear_chat_history(session_id: str) -> Dict[str, Any]:
-    """Clear all chat messages associated with a session ID.
-
-    Args:
-        session_id: Target session identifier.
-
-    Returns:
-        Dict[str, Any]: Operation status report.
-    """
-    try:
-        success = await chat_repo.clear_history(session_id=session_id)
-        if not success:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Không thể xóa lịch sử phiên chat.",
-            )
-        return {
-            "status": "success",
-            "message": f"Đã xóa toàn bộ lịch sử của phiên {session_id}.",
-            "session_id": session_id,
-        }
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error clearing history for session %s: %s", session_id, exc, exc_info=True)
+        logger.error("Error fetching history for session %s: %s", session_id, exc, exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xóa lịch sử phiên: {str(exc)}",
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi truy xuất lịch sử phiên chat: {str(exc)}",
         ) from exc
 
 
 @router.delete(
     "/sessions/all",
     summary="Xóa toàn bộ lịch sử hội thoại cá nhân",
-    description="Xóa toàn bộ các phiên trò chuyện và tin nhắn, hỗ trợ lọc theo student_id nếu được truyền.",
+    description="Xóa toàn bộ các phiên trò chuyện và tin nhắn theo student_id đã xác thực (hoặc toàn cục với Admin).",
 )
 async def clear_all_chat_sessions(
-    student_id: Optional[str] = Query(None, description="Mã số sinh viên (tùy chọn)"),
+    request: Request,
+    student_id: Optional[str] = Query(None, description="Mã số sinh viên (bắt buộc cho sinh viên)"),
 ) -> Dict[str, Any]:
-    """Delete all chat sessions and messages for a student (or all sessions if not specified)."""
+    """Soft delete all active sessions for the verified student (or globally for Admin)."""
     try:
-        deleted = await chat_repo.clear_all_sessions(student_id=student_id)
+        verified_sid, is_admin = resolve_student_or_admin(
+            request,
+            requested_student_id=student_id,
+            require_auth=True,
+        )
+        effective_sid = (
+            (student_id.strip() if student_id and student_id.strip() else None)
+            if is_admin
+            else verified_sid
+        )
+        if not effective_sid and not is_admin:
+            raise HTTPException(
+                status_code=http_status.HTTP_403_FORBIDDEN,
+                detail="Bắt buộc cung cấp student_id khi xóa lịch sử cá nhân.",
+            )
+        deleted = await chat_repo.clear_all_sessions(student_id=effective_sid)
         return {
             "status": "success",
             "message": f"Đã xóa thành công {deleted} cuộc trò chuyện.",
             "deleted_count": deleted,
-            "student_id": student_id,
+            "student_id": effective_sid,
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Error clearing all sessions: %s", exc, exc_info=True)
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Lỗi khi xóa toàn bộ lịch sử: {str(exc)}",
         ) from exc
+
+
+@router.delete(
+    "/sessions/trash/empty",
+    summary="Làm trống Thùng rác (Xóa vĩnh viễn các phiên đã xóa mềm)",
+    description="Xóa vĩnh viễn toàn bộ các phiên trò chuyện trong Thùng rác theo student_id đã xác thực.",
+)
+async def empty_trash_sessions(
+    request: Request,
+    student_id: Optional[str] = Query(None, description="Mã số sinh viên (bắt buộc cho sinh viên)"),
+) -> Dict[str, Any]:
+    """Permanently delete all sessions currently in the Trash."""
+    try:
+        verified_sid, is_admin = resolve_student_or_admin(
+            request,
+            requested_student_id=student_id,
+            require_auth=True,
+        )
+        effective_sid = (
+            (student_id.strip() if student_id and student_id.strip() else None)
+            if is_admin
+            else verified_sid
+        )
+        if not effective_sid and not is_admin:
+            raise HTTPException(
+                status_code=http_status.HTTP_403_FORBIDDEN,
+                detail="Bắt buộc cung cấp student_id khi làm trống thùng rác cá nhân.",
+            )
+        deleted = await chat_repo.empty_trash(student_id=effective_sid)
+        return {
+            "status": "success",
+            "message": f"Đã làm trống thùng rác thành công ({deleted} cuộc trò chuyện đã xóa vĩnh viễn).",
+            "deleted_count": deleted,
+            "student_id": effective_sid,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error emptying trash: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi làm trống thùng rác: {str(exc)}",
+        ) from exc
+
+
+@router.delete(
+    "/sessions/{session_id}",
+    summary="Xóa mềm cuộc trò chuyện (Đưa vào Thùng rác)",
+    description="Chuyển trạng thái phiên chat sang is_deleted=True và lưu deleted_at, giữ nguyên tin nhắn trong cơ sở dữ liệu.",
+)
+@router.delete(
+    "/history/{session_id}",
+    summary="Xóa mềm cuộc trò chuyện (Đưa vào Thùng rác)",
+    description="Chuyển trạng thái phiên chat sang is_deleted=True và lưu deleted_at, giữ nguyên tin nhắn trong cơ sở dữ liệu.",
+)
+async def clear_chat_history(
+    session_id: str,
+    request: Request,
+    student_id: Optional[str] = Query(None, description="Mã số sinh viên sở hữu phiên"),
+) -> Dict[str, Any]:
+    """Soft delete a chat session by moving it to Trash while preserving messages."""
+    try:
+        await _verify_session_access(request, session_id=session_id, student_id=student_id, require_exists=True)
+        success = await chat_repo.soft_delete_session(session_id=session_id)
+        if not success:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail=f"Không tìm thấy phiên trò chuyện {session_id} để xóa.",
+            )
+        return {
+            "status": "success",
+            "message": f"Đã chuyển phiên trò chuyện {session_id} vào Thùng rác (Xóa mềm).",
+            "session_id": session_id,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error soft-deleting session %s: %s", session_id, exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi xóa mềm phiên trò chuyện: {str(exc)}",
+        ) from exc
+
+
+@router.post(
+    "/sessions/{session_id}/restore",
+    summary="Khôi phục phiên trò chuyện từ Thùng rác",
+    description="Khôi phục phiên trò chuyện đã bị xóa mềm trở lại trạng thái hoạt động (is_deleted=False, deleted_at=None).",
+)
+async def restore_chat_session(
+    session_id: str,
+    request: Request,
+    student_id: Optional[str] = Query(None, description="Mã số sinh viên sở hữu phiên"),
+) -> Dict[str, Any]:
+    """Restore a soft-deleted chat session from the Trash."""
+    try:
+        await _verify_session_access(request, session_id=session_id, student_id=student_id, require_exists=True)
+        restored = await chat_repo.restore_session(session_id=session_id)
+        if not restored:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail=f"Không tìm thấy phiên {session_id} trong Thùng rác để khôi phục.",
+            )
+        return {
+            "status": "success",
+            "message": f"Đã khôi phục thành công phiên {session_id}.",
+            "session": restored,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error restoring session %s: %s", session_id, exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi khôi phục phiên trò chuyện: {str(exc)}",
+        ) from exc
+
+
+@router.delete(
+    "/sessions/{session_id}/permanent",
+    summary="Xóa vĩnh viễn phiên trò chuyện",
+    description="Xóa vĩnh viễn phiên trò chuyện và toàn bộ tin nhắn liên quan khỏi cả 2 bảng chat_sessions và chat_histories.",
+)
+async def permanent_delete_chat_session(
+    session_id: str,
+    request: Request,
+    student_id: Optional[str] = Query(None, description="Mã số sinh viên sở hữu phiên"),
+) -> Dict[str, Any]:
+    """Permanently delete a chat session and its full message history."""
+    try:
+        await _verify_session_access(request, session_id=session_id, student_id=student_id, require_exists=True)
+        success = await chat_repo.permanent_delete_session(session_id=session_id)
+        if not success:
+            raise HTTPException(
+                status_code=http_status.HTTP_404_NOT_FOUND,
+                detail=f"Không tìm thấy phiên {session_id} để xóa vĩnh viễn.",
+            )
+        return {
+            "status": "success",
+            "message": f"Đã xóa vĩnh viễn phiên {session_id} và toàn bộ tin nhắn khỏi hệ thống.",
+            "session_id": session_id,
+        }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error permanently deleting session %s: %s", session_id, exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi xóa vĩnh viễn phiên: {str(exc)}",
+        ) from exc
+
+
+@router.get(
+    "/gpa-config",
+    response_model=GpaConfigModel,
+    summary="Lấy cấu hình công thức tính điểm GPA & Học bổng hiện hành",
+    description="Truy xuất trọng số học phần, bảng quy đổi thang điểm 10 sang thang điểm 4 và các ngưỡng xét học bổng, cảnh báo học vụ NTU.",
+)
+async def get_gpa_config_endpoint() -> GpaConfigModel:
+    """Fetch active GPA calculation and scholarship rules."""
+    try:
+        return await chat_repo.get_gpa_config()
+    except Exception as exc:
+        logger.error("Error retrieving GPA config: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi lấy cấu hình công thức GPA: {str(exc)}",
+        ) from exc
+
+
+@router.put(
+    "/gpa-config",
+    response_model=GpaConfigModel,
+    summary="Cập nhật và lưu công thức GPA & Học bổng mới",
+    description="Cho phép Giáo vụ cập nhật trọng số điểm quá trình/kết thúc học phần, bảng quy đổi thang điểm 10 sang 4 và các điều kiện học bổng.",
+)
+async def update_gpa_config_endpoint(
+    config: GpaConfigModel,
+    _: Dict[str, Any] = Depends(require_admin),
+) -> GpaConfigModel:
+    """Update and persist GPA calculation and scholarship rules."""
+    try:
+        if config.process_weight + config.final_weight != 100:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail=f"Tổng trọng số điểm quá trình ({config.process_weight}%) và điểm thi kết thúc ({config.final_weight}%) phải bằng 100%.",
+            )
+        if not config.grade_scale:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Bảng quy đổi thang điểm (grade_scale) không được để trống.",
+            )
+        return await chat_repo.update_gpa_config(config)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Error updating GPA config: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi lưu cấu hình công thức GPA: {str(exc)}",
+        ) from exc
+
+
+@router.post(
+    "/gpa-config/reset",
+    response_model=GpaConfigModel,
+    summary="Khôi phục công thức GPA về chuẩn Quy chế Đào tạo NTU",
+    description="Đặt lại toàn bộ trọng số, bảng quy đổi và các mốc học bổng về giá trị mặc định của Đại học Nguyễn Trãi.",
+)
+async def reset_gpa_config_endpoint(_: Dict[str, Any] = Depends(require_admin)) -> GpaConfigModel:
+    """Reset GPA formula to standard official NTU academic regulation."""
+    try:
+        return await chat_repo.reset_gpa_config()
+    except Exception as exc:
+        logger.error("Error resetting GPA config: %s", exc, exc_info=True)
+        raise HTTPException(
+            status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Lỗi khi khôi phục công thức GPA mặc định: {str(exc)}",
+        ) from exc
+
