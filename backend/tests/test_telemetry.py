@@ -575,3 +575,140 @@ def test_local_jsonl_span_processor_continues_writing_on_rotation_permission_err
     assert "span.after.permission_error" in names
     assert rows_after[-1]["name"] == "span.after.permission_error"
     assert len(rows_after) == len(rows_before) + 1
+
+
+def test_read_grouped_traces_filters_background_noise_by_default_and_api_toggles(
+    client: TestClient,
+    admin_headers: Dict[str, str],
+    isolated_otel_file: Path,
+) -> None:
+    """Polling, health, auth, and standalone FastAPI internal spans are hidden unless include_background=true."""
+    import json
+
+    noise_records = [
+        {
+            "trace_id": "t_poll_notif",
+            "span_id": "s1",
+            "parent_span_id": None,
+            "name": "GET /api/v1/chat/notifications http receive",
+            "start_time_iso": "2026-12-14T10:00:01Z",
+            "start_time_ns": 1_700_000_001_000_000_000,
+            "end_time_ns": 1_700_000_001_005_000_000,
+            "duration_ms": 5.0,
+            "status": "OK",
+            "attributes": {"http.route": "/api/v1/chat/notifications"},
+        },
+        {
+            "trace_id": "t_poll_approvals",
+            "span_id": "s2",
+            "parent_span_id": None,
+            "name": "GET /api/v1/admin/approvals",
+            "start_time_iso": "2026-12-14T10:00:02Z",
+            "start_time_ns": 1_700_000_002_000_000_000,
+            "end_time_ns": 1_700_000_002_004_000_000,
+            "duration_ms": 4.0,
+            "status": "OK",
+            "attributes": {"url.path": "/api/v1/admin/approvals"},
+        },
+        {
+            "trace_id": "t_poll_traces",
+            "span_id": "s3",
+            "parent_span_id": None,
+            "name": "GET /api/v1/admin/traces",
+            "start_time_iso": "2026-12-14T10:00:03Z",
+            "start_time_ns": 1_700_000_003_000_000_000,
+            "end_time_ns": 1_700_000_003_003_000_000,
+            "duration_ms": 3.0,
+            "status": "OK",
+            "attributes": {"url.path": "/api/v1/admin/traces"},
+        },
+        {
+            "trace_id": "t_health",
+            "span_id": "s4",
+            "parent_span_id": None,
+            "name": "GET /health",
+            "start_time_iso": "2026-12-14T10:00:04Z",
+            "start_time_ns": 1_700_000_004_000_000_000,
+            "end_time_ns": 1_700_000_004_002_000_000,
+            "duration_ms": 2.0,
+            "status": "OK",
+            "attributes": {"http.target": "/health"},
+        },
+        {
+            "trace_id": "t_fastapi_dep",
+            "span_id": "s5",
+            "parent_span_id": None,
+            "name": "fastapi.dependencies",
+            "start_time_iso": "2026-12-14T10:00:05Z",
+            "start_time_ns": 1_700_000_005_000_000_000,
+            "end_time_ns": 1_700_000_005_001_000_000,
+            "duration_ms": 1.0,
+            "status": "OK",
+            "attributes": {},
+        },
+        {
+            "trace_id": "t_chat_stream",
+            "span_id": "s6_root",
+            "parent_span_id": None,
+            "name": "POST /api/v1/chat/stream",
+            "start_time_iso": "2026-12-14T10:00:06Z",
+            "start_time_ns": 1_700_000_006_000_000_000,
+            "end_time_ns": 1_700_000_006_500_000_000,
+            "duration_ms": 500.0,
+            "status": "OK",
+            "attributes": {"url.path": "/api/v1/chat/stream"},
+        },
+        {
+            "trace_id": "t_chat_stream",
+            "span_id": "s6_child",
+            "parent_span_id": "s6_root",
+            "name": "chat.stream",
+            "start_time_iso": "2026-12-14T10:00:06Z",
+            "start_time_ns": 1_700_000_006_010_000_000,
+            "end_time_ns": 1_700_000_006_490_000_000,
+            "duration_ms": 480.0,
+            "status": "OK",
+            "attributes": {"route": "regulation_rag", "session_id": "s_demo"},
+        },
+    ]
+    isolated_otel_file.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in noise_records) + "\n",
+        encoding="utf-8",
+    )
+
+    with start_span("chat.turn", attributes={"route": "regulation_rag"}, is_root_turn=True):
+        with start_span("llm") as llm_span:
+            record_llm_usage(
+                llm_span,
+                model="gemini-2.5-flash",
+                input_tokens=100,
+                output_tokens=50,
+                total_tokens=150,
+            )
+
+    default_res = read_grouped_traces(limit=50, trace_file=isolated_otel_file)
+    default_names = [t["name"] for t in default_res["traces"]]
+    assert default_res["summary"]["include_background"] is False
+    assert default_res["summary"]["filtered_background_traces"] == 5
+    assert default_res["summary"]["total_traces"] == 2
+    assert "chat.turn" in default_names
+    assert "POST /api/v1/chat/stream" in default_names
+
+    full_res = read_grouped_traces(limit=50, trace_file=isolated_otel_file, include_background=True)
+    assert full_res["summary"]["include_background"] is True
+    assert full_res["summary"]["filtered_background_traces"] == 0
+    assert full_res["summary"]["total_traces"] == 7
+
+    api_default = client.get("/api/v1/admin/traces?limit=50", headers=admin_headers)
+    assert api_default.status_code == 200
+    body_default = api_default.json()
+    assert body_default["summary"]["include_background"] is False
+    assert body_default["summary"]["filtered_background_traces"] == 5
+    assert body_default["summary"]["total_traces"] == 2
+
+    api_with_bg = client.get("/api/v1/admin/traces?limit=50&include_background=true", headers=admin_headers)
+    assert api_with_bg.status_code == 200
+    body_with_bg = api_with_bg.json()
+    assert body_with_bg["summary"]["include_background"] is True
+    assert body_with_bg["summary"]["filtered_background_traces"] == 0
+    assert body_with_bg["summary"]["total_traces"] == 7

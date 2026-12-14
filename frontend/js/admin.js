@@ -176,6 +176,9 @@ function clearDashboardSensitiveData() {
     dom.adminApprovalsTabBadge.hidden = true;
     dom.adminApprovalsTabBadge.textContent = "0";
   }
+  if (dom.adminTraceIncludeBg) {
+    dom.adminTraceIncludeBg.checked = false;
+  }
   [
     dom.kpiTotalDocs,
     dom.kpiTotalChunks,
@@ -906,6 +909,12 @@ function populateGpaForm(cfg) {
   dom.ruleWarnSem1.value = Number(rules.warning_gpa_sem1 ?? 0.8);
   dom.ruleWarnNext.value = Number(rules.warning_gpa_next ?? 1.0);
   dom.ruleWarnF.value = Number(rules.warning_max_f_credits ?? 24);
+  if (dom.proactiveDatnDeadline) {
+    dom.proactiveDatnDeadline.value = cfg?.datn_deadline || "";
+  }
+  if (dom.proactiveGpaWarning) {
+    dom.proactiveGpaWarning.value = Number(cfg?.gpa_warning_threshold ?? 2.0);
+  }
 
   validateWeightsRealTime();
 }
@@ -953,11 +962,18 @@ function collectGpaPayload() {
     }
   });
 
+  const rawDeadline = (dom.proactiveDatnDeadline?.value || "").trim();
+  const parsedWarnGpa = parseFloat(dom.proactiveGpaWarning?.value || "");
+
   return {
     config_id: "ntu_gpa_config",
     process_weight: parseInt(dom.gpaProcessWeight.value, 10),
     final_weight: parseInt(dom.gpaFinalWeight.value, 10),
     grade_scale: gradeRows,
+    datn_deadline: rawDeadline || null,
+    datn_warn_days: Number(state.gpaConfig?.datn_warn_days ?? 30),
+    gpa_warning_threshold: Number.isFinite(parsedWarnGpa) ? parsedWarnGpa : 2.0,
+    gpa_datn_min: Number(state.gpaConfig?.gpa_datn_min ?? 2.0),
     scholarship_rules: {
       min_credits: parseInt(dom.ruleMinCredits.value || "15", 10),
       trung_binh_gpa: parseFloat(dom.ruleTrungBinhGpa.value || "2.0"),
@@ -1260,6 +1276,7 @@ function renderTracesList() {
 async function loadTraces(notifyOnRefresh = false) {
   if (!dom.adminTracesList) return;
   const limit = Number.parseInt(dom.adminTraceLimit?.value || "50", 10) || 50;
+  const includeBackground = Boolean(dom.adminTraceIncludeBg?.checked);
   if (!state.tracesLoaded) {
     dom.adminTracesList.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:10px; padding:10px 0;">
@@ -1270,7 +1287,7 @@ async function loadTraces(notifyOnRefresh = false) {
   }
 
   try {
-    const data = await api.getAdminTraces(limit);
+    const data = await api.getAdminTraces(limit, { includeBackground });
     if (!state.authenticated) return;
     state.tracesSummary = data?.summary || {};
     state.traces = Array.isArray(data?.traces) ? data.traces : [];
@@ -1529,6 +1546,7 @@ function cacheDomElements() {
   dom.adminTraceExporterBadge = document.getElementById("admin-trace-exporter-badge");
   dom.adminTraceSearch = document.getElementById("admin-trace-search");
   dom.adminTraceLimit = document.getElementById("admin-trace-limit");
+  dom.adminTraceIncludeBg = document.getElementById("admin-trace-include-bg");
   dom.btnRefreshTraces = document.getElementById("btn-refresh-traces");
   dom.adminTracesList = document.getElementById("admin-traces-list");
 
@@ -1577,6 +1595,8 @@ function cacheDomElements() {
   dom.ruleWarnSem1 = document.getElementById("rule-warn-sem1");
   dom.ruleWarnNext = document.getElementById("rule-warn-next");
   dom.ruleWarnF = document.getElementById("rule-warn-f");
+  dom.proactiveDatnDeadline = document.getElementById("proactive-datn-deadline");
+  dom.proactiveGpaWarning = document.getElementById("proactive-gpa-warning");
 
   dom.adminInspectTabs = document.getElementById("admin-inspect-tabs");
   dom.adminInspectPill = document.getElementById("admin-inspect-pill");
@@ -1714,6 +1734,7 @@ function bindEvents() {
   // Traces / Observability events
   dom.btnRefreshTraces?.addEventListener("click", () => loadTraces(true));
   dom.adminTraceLimit?.addEventListener("change", () => loadTraces(false));
+  dom.adminTraceIncludeBg?.addEventListener("change", () => loadTraces(false));
   dom.adminTraceSearch?.addEventListener("input", renderTracesList);
   dom.adminTracesList?.addEventListener("click", (e) => {
     const toggleBtn = e.target.closest("[data-trace-toggle]");
@@ -1782,8 +1803,13 @@ async function init() {
   }
 
   try {
-    await api.adminMe();
-    await enterAuthenticatedDashboard();
+    const me = await api.adminMe({ optional: true });
+    if (me && me.authenticated) {
+      await enterAuthenticatedDashboard();
+    } else {
+      api.clearAdminToken();
+      showPinGate("");
+    }
   } catch (err) {
     api.clearAdminToken();
     const initialErr = err && err.status !== 401 ? err.message : "";

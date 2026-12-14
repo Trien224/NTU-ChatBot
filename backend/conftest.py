@@ -276,3 +276,18 @@ def student_headers() -> Dict[str, str]:
 def student_headers_factory() -> Callable[[str], Dict[str, str]]:
     """Factory fixture returning signed student Bearer headers for arbitrary student IDs."""
     return make_student_headers
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiters_per_test() -> Generator[None, None, None]:
+    """Reset sliding-window rate limiters before and after every test."""
+    from app.api.v1.auth import reset_login_rate_limiter
+    from app.api.v1.voice import reset_voice_rate_limiter
+
+    reset_login_rate_limiter()
+    reset_voice_rate_limiter()
+    try:
+        yield
+    finally:
+        reset_login_rate_limiter()
+        reset_voice_rate_limiter()

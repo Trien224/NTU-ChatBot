@@ -4,15 +4,17 @@ Provides middleware setup and sanitization/validation functions for filenames, u
 session identifiers, student credentials, and user request payloads.
 """
 import base64
+from collections import deque
 import hashlib
 import hmac
 import json
 import os
 import re
 import secrets
+import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 from fastapi import FastAPI, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.config import settings
@@ -285,24 +287,85 @@ def sanitize_text(text: str) -> str:
     return clean
 
 
+def safe_error_detail(public_msg: str, exc: Exception) -> str:
+    """Return detailed exception message only when DEBUG is True; mask internal errors otherwise."""
+    if bool(getattr(settings, "DEBUG", False)):
+        return f"{public_msg}: {str(exc)}"
+    return public_msg
+
+
 def get_client_ip(request: Request) -> str:
-    """Extract real client IP address from request, considering reverse proxy headers.
-
-    Args:
-        request: FastAPI Request instance.
-
-    Returns:
-        str: Resolved client IP address or 'unknown'.
-    """
-    x_forwarded_for = request.headers.get("X-Forwarded-For")
-    if x_forwarded_for:
-        return x_forwarded_for.split(",")[0].strip()
-    x_real_ip = request.headers.get("X-Real-IP")
-    if x_real_ip:
-        return x_real_ip.strip()
+    """Extract client IP address; trust proxy forwarding headers only when TRUST_PROXY_HEADERS is enabled."""
+    if bool(getattr(settings, "TRUST_PROXY_HEADERS", False)):
+        x_forwarded_for = request.headers.get("X-Forwarded-For")
+        if x_forwarded_for:
+            first_ip = x_forwarded_for.split(",")[0].strip()
+            if first_ip:
+                return first_ip
+        x_real_ip = request.headers.get("X-Real-IP")
+        if x_real_ip and x_real_ip.strip():
+            return x_real_ip.strip()
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
+
+
+class SlidingWindowRateLimiter:
+    """Thread-safe in-memory sliding-window rate limiter keyed by (client_ip, scope)."""
+
+    def __init__(self, max_requests: int = 20, window_seconds: int = 60) -> None:
+        self.max_requests: int = max(1, int(max_requests))
+        self.window_seconds: int = max(1, int(window_seconds))
+        self._lock: threading.Lock = threading.Lock()
+        self._hits: Dict[Tuple[str, str], Deque[float]] = {}
+
+    def _prune_unlocked(self, key: Tuple[str, str], now: float) -> Deque[float]:
+        """Evict timestamps outside the active sliding window (caller holds _lock)."""
+        bucket = self._hits.setdefault(key, deque())
+        cutoff = now - self.window_seconds
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        return bucket
+
+    def check(self, client_ip: str, scope: str) -> Optional[int]:
+        """Return remaining retry_after seconds if limited, else None."""
+        key = (client_ip or "unknown", scope)
+        now = time.monotonic()
+        with self._lock:
+            bucket = self._prune_unlocked(key, now)
+            if len(bucket) >= self.max_requests:
+                return max(1, int(bucket[0] + self.window_seconds - now) + 1)
+        return None
+
+    def record(self, client_ip: str, scope: str) -> int:
+        """Record a request timestamp and return current active window count."""
+        key = (client_ip or "unknown", scope)
+        now = time.monotonic()
+        with self._lock:
+            bucket = self._prune_unlocked(key, now)
+            bucket.append(now)
+            return len(bucket)
+
+    def consume(self, client_ip: str, scope: str) -> Optional[int]:
+        """Atomically check quota and record hit if allowed; return retry_after seconds if limited."""
+        key = (client_ip or "unknown", scope)
+        now = time.monotonic()
+        with self._lock:
+            bucket = self._prune_unlocked(key, now)
+            if len(bucket) >= self.max_requests:
+                return max(1, int(bucket[0] + self.window_seconds - now) + 1)
+            bucket.append(now)
+        return None
+
+    def clear_key(self, client_ip: str, scope: str) -> None:
+        """Reset recorded timestamps for a specific (client_ip, scope)."""
+        with self._lock:
+            self._hits.pop((client_ip or "unknown", scope), None)
+
+    def reset(self) -> None:
+        """Clear all recorded rate-limit buckets."""
+        with self._lock:
+            self._hits.clear()
 
 
 # ==============================================================================
@@ -647,39 +710,24 @@ def resolve_student_or_admin(
             )
         return verified_sid, False
 
-    admin_cookie = request.cookies.get(ADMIN_COOKIE_NAME)
-    has_valid_admin_cookie = bool(
-        admin_cookie
-        and admin_cookie.strip()
-        and _try_verify_admin_token(admin_cookie.strip()) is not None
-    )
-
-    # 1. Explicit Authorization Bearer header takes precedence over cookies
+    # 1. Explicit Authorization Bearer header takes precedence — FAIL-CLOSED (no cookie fallback)
+    auth_header = request.headers.get("Authorization", "")
+    has_bearer_scheme = auth_header.lower().startswith("bearer ")
     bearer_token = _extract_bearer_token(request)
-    if bearer_token is not None:
-        if _try_verify_admin_token(bearer_token) is not None:
-            return clean_req, True
-        student_payload = verify_student_token(bearer_token)
-        if student_payload is not None:
-            return _enforce_student_payload(student_payload)
-        if has_valid_admin_cookie:
-            logger.info(
-                "Invalid/expired Bearer token ignored because valid admin cookie is present",
-                extra={
-                    "stage": "authz",
-                    "event": "authz_bearer_fallback_admin_cookie",
-                    "status": "ok",
-                    "meta": {"requested_student_id": clean_req},
-                },
-            )
-            return clean_req, True
+    if has_bearer_scheme:
+        if bearer_token is not None:
+            if _try_verify_admin_token(bearer_token) is not None:
+                return clean_req, True
+            student_payload = verify_student_token(bearer_token)
+            if student_payload is not None:
+                return _enforce_student_payload(student_payload)
         logger.warning(
-            "Invalid or tampered Bearer token rejected",
+            "Invalid, empty, or expired Bearer token rejected fail-closed",
             extra={
                 "stage": "authz",
                 "event": "authz_student_token_invalid",
                 "status": "error",
-                "meta": {"requested_student_id": clean_req},
+                "meta": {"requested_student_id": clean_req, "source": "bearer"},
             },
         )
         raise HTTPException(
@@ -687,30 +735,19 @@ def resolve_student_or_admin(
             detail="Token xác thực không hợp lệ hoặc đã hết hạn.",
         )
 
-    # 2. HttpOnly cookie fallback (student cookie checked first, falling back to admin cookie if invalid/expired)
+    # 2. Student HttpOnly cookie — FAIL-CLOSED (never fall back to ntu_admin_token cookie)
     student_cookie = request.cookies.get(STUDENT_COOKIE_NAME)
     if student_cookie and student_cookie.strip():
         student_payload = verify_student_token(student_cookie.strip())
         if student_payload is not None:
             return _enforce_student_payload(student_payload)
-        if has_valid_admin_cookie:
-            logger.info(
-                "Expired/invalid student cookie ignored because valid admin cookie is present",
-                extra={
-                    "stage": "authz",
-                    "event": "authz_student_cookie_fallback_admin",
-                    "status": "ok",
-                    "meta": {"requested_student_id": clean_req},
-                },
-            )
-            return clean_req, True
         logger.warning(
-            "Invalid or tampered student cookie rejected",
+            "Invalid or expired student cookie rejected fail-closed",
             extra={
                 "stage": "authz",
                 "event": "authz_student_token_invalid",
                 "status": "error",
-                "meta": {"requested_student_id": clean_req},
+                "meta": {"requested_student_id": clean_req, "source": "student_cookie"},
             },
         )
         raise HTTPException(
@@ -718,12 +755,18 @@ def resolve_student_or_admin(
             detail="Token sinh viên không hợp lệ hoặc đã hết hạn.",
         )
 
-    if has_valid_admin_cookie:
+    # 3. Admin HttpOnly cookie (checked only when neither Bearer nor student cookie is present)
+    admin_cookie = request.cookies.get(ADMIN_COOKIE_NAME)
+    if (
+        admin_cookie
+        and admin_cookie.strip()
+        and _try_verify_admin_token(admin_cookie.strip()) is not None
+    ):
         return clean_req, True
 
     if require_auth:
         logger.warning(
-            "Unauthenticated request blocked on protected student resource",
+            "Unauthenticated request blocked on protected resource",
             extra={
                 "stage": "authz",
                 "event": "authz_student_unauthenticated",
@@ -752,6 +795,11 @@ def resolve_student_or_admin(
         )
 
     return None, False
+
+
+def require_student_or_admin(request: Request) -> Tuple[Optional[str], bool]:
+    """FastAPI Depends helper enforcing fail-closed student or admin authentication."""
+    return resolve_student_or_admin(request, requested_student_id=None, require_auth=True)
 
 
 def sanitize_content_disposition_filename(raw_value: str, fallback: str = "export") -> str:

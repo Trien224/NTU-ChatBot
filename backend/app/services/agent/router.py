@@ -34,12 +34,47 @@ class RouteDecision(BaseModel):
 # PRECOMPILED ROUTING RULES (ALIGNED WITH RAG PIPELINE INTENTS)
 # ==============================================================================
 
+_HITL_INTENT_RE: Pattern[str] = re.compile(
+    r"(?:"
+    r"phúc\s*khảo|phúc\s*tra|bảo\s*lưu|xin\s*nghỉ\s*học|nghỉ\s*học\s*tạm\s*thời|tạm\s*dừng\s*học|"
+    r"rút\s*học\s*phần|hủy\s*học\s*phần|rút\s*môn|hủy\s*môn|"
+    r"chuyển\s*(?:ngành|trường|lớp|hệ)|"
+    r"(?:gửi|làm|nộp|tạo|viết|đăng\s*ký)\s*(?:đơn|yêu\s*cầu|đề\s*nghị|hồ\s*sơ)|"
+    r"(?:đề\s*nghị|gửi|chuyển|báo|nhờ|liên\s*hệ)\s*(?:phòng\s*)?(?:giáo\s*vụ|đào\s*tạo|ctsv)|"
+    r"xét\s*duyệt|miễn\s*giảm|miễn\s*(?:học\s*phần|môn)|"
+    r"cấp\s*(?:lại\s*)?bảng\s*điểm|xác\s*nhận\s*sinh\s*viên|giấy\s*xác\s*nhận|"
+    r"xin\s*hoãn\s*thi|khiếu\s*nại\s*điểm|gui_yeu_cau_giao_vu"
+    r")",
+    re.IGNORECASE,
+)
+
+_WORD_EXPORT_INTENT_RE: Pattern[str] = re.compile(
+    r"(?:"
+    r"(?:xuất|xuat|tạo|tao|tải|tai|lập|lap|lưu|luu|export)\b[^.\n?!]{0,45}?"
+    r"(?:(?:file|bản|tệp|tài\s*liệu)\s*(?:word|docx)|\bword\b|\bdocx\b|\bphiếu\b)|"
+    r"\bxuat_file_word\b"
+    r")",
+    re.IGNORECASE,
+)
+
+_UPLOADED_DOC_EXPLICIT_RE: Pattern[str] = re.compile(
+    r"(?:\bocr\b|tài\s*liệu\s*(?:trên|này|vừa|đó)|file\s*(?:trên|này|vừa)|tệp\s*(?:trên|này|vừa)|"
+    r"ảnh\s*(?:trên|này)|hình\s*(?:trên|này)|bản\s*scan|bảng\s*điểm\s*này|vừa\s*(?:up|tải|gửi|nạp|chụp|scan))",
+    re.IGNORECASE,
+)
+
 _ACADEMIC_PATTERNS: Tuple[Pattern[str], ...] = (
     re.compile(
         r"(?:quy\s*chế|tín\s*chỉ|học\s*bổng|\bgpa\b|đồ\s*án|đatn|\bdlib\b|thư\s*viện|"
         r"cảnh\s*báo|tốt\s*nghiệp|học\s*phần|học\s*lại|học\s*cải\s*thiện|rèn\s*luyện|"
         r"học\s*phí|bảo\s*lưu|thực\s*tập|hoãn\s*thi|vắng\s*thi|thi\s*lại|học\s*bù|"
         r"bảng\s*điểm|thang\s*điểm|khóa\s*luận|chuyên\s*ngành|đại\s*học\s*nguyễn\s*trãi)",
+        re.IGNORECASE,
+    ),
+    _HITL_INTENT_RE,
+    re.compile(
+        r"\bk(?:1[5-9]|2[0-9])\b|nợ\s+\d+\s*(?:tín\s*chỉ|tc|môn)|"
+        r"ngành\s+(?:cntt|ktpm|khmt|công\s*nghệ\s*thông\s*tin|kế\s*toán|quản\s*trị|marketing|ngôn\s*ngữ|du\s*lịch|kiến\s*trúc)",
         re.IGNORECASE,
     ),
     re.compile(r"\bntu\b(?!\s*edubot)", re.IGNORECASE),
@@ -80,11 +115,15 @@ _STUDENT_DOC_PHRASES: Tuple[str, ...] = (
     "đối chiếu tài liệu",
     "tóm tắt tài liệu",
     "giải thích tài liệu",
-    "file word",
-    "tệp word",
-    "tài liệu word",
-    "file docx",
-    "tệp docx",
+    "file word này",
+    "file word trên",
+    "tệp word này",
+    "tệp word trên",
+    "tài liệu word này",
+    "tài liệu word trên",
+    "file docx này",
+    "file docx trên",
+    "tệp docx này",
     "kế hoạch thực tập",
     "đề cương đồ án",
 )
@@ -320,8 +359,31 @@ def _build_out_of_scope_reply(query: str) -> str:
     )
 
 
+def is_hitl_intent(query: str) -> bool:
+    """Return True when the student requests an academic administrative action for Giáo vụ HITL."""
+    clean = query.strip() if isinstance(query, str) else ""
+    if not clean:
+        return False
+    return bool(_HITL_INTENT_RE.search(clean))
+
+
+def is_word_export_intent(query: str) -> bool:
+    """Return True when the student asks to export or generate a Word (.docx) file or slip."""
+    clean = query.strip() if isinstance(query, str) else ""
+    if not clean:
+        return False
+    return bool(_WORD_EXPORT_INTENT_RE.search(clean))
+
+
+def requires_tool_passthrough(query: str) -> bool:
+    """Return True when the query must bypass zero-chunk early refusal and reach LLM Function Calling."""
+    return is_hitl_intent(query) or is_word_export_intent(query)
+
+
 def _has_academic_keywords(q_lower: str) -> bool:
-    """Return True if the query touches NTU academic regulations or curriculum keywords."""
+    """Return True if the query touches NTU academic regulations, HITL requests, Word export, or academic profile facts."""
+    if is_word_export_intent(q_lower) and not re.match(r"^(?:làm\s+sao|hướng\s+dẫn|cách)\b", q_lower):
+        return True
     return any(pattern.search(q_lower) is not None for pattern in _ACADEMIC_PATTERNS)
 
 
@@ -329,6 +391,8 @@ def _matches_student_doc(q_lower: str) -> bool:
     """Return True if the query explicitly asks about an uploaded document or OCR image."""
     if _OCR_WORD_RE.search(q_lower):
         return True
+    if is_word_export_intent(q_lower) and not _UPLOADED_DOC_EXPLICIT_RE.search(q_lower):
+        return False
     return any(phrase in q_lower for phrase in _STUDENT_DOC_PHRASES)
 
 
@@ -442,7 +506,26 @@ def _decide_route(query: str, has_uploaded_doc: bool) -> RouteDecision:
                 target_agent="chitchat_agent",
             )
 
-    # 4. Default academic regulation RAG retrieval routed to regulation_agent by complexity.
+    # 4. Administrative HITL / Word export requests and default regulation RAG retrieval
+    if is_word_export_intent(clean_query):
+        return RouteDecision(
+            route="regulation_rag",
+            skip_rag=False,
+            reason="word_export_request",
+            complexity="complex",
+            selected_model=strong_model,
+            target_agent="regulation_agent",
+        )
+    if is_hitl_intent(clean_query):
+        return RouteDecision(
+            route="regulation_rag",
+            skip_rag=False,
+            reason="hitl_administrative_request",
+            complexity="complex",
+            selected_model=strong_model,
+            target_agent="regulation_agent",
+        )
+
     complexity = _classify_regulation_complexity(clean_query, q_lower)
     selected_model = strong_model if complexity == "complex" else fast_model
     return RouteDecision(

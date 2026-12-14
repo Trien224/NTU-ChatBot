@@ -21,10 +21,18 @@ router = APIRouter()
 )
 async def get_admin_traces(
     limit: int = Query(default=50, ge=1, le=200, description="Số lượng trace gần nhất cần trả về"),
+    include_background: bool = Query(
+        default=False,
+        description="Hiển thị cả các request nền/polling (notifications, approvals, traces, health)",
+    ),
     _: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Return grouped OpenTelemetry turn traces and aggregate token/latency/cost stats."""
-    return await asyncio.to_thread(read_grouped_traces, limit=limit)
+    return await asyncio.to_thread(
+        read_grouped_traces,
+        limit=limit,
+        include_background=include_background,
+    )
 
 
 @router.get(

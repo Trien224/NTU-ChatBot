@@ -1,14 +1,18 @@
-"""Chat API endpoints for RAG-powered regulations inquiry and session history."""
+"""Chat API endpoints for RAG-powered regulations inquiry, memory, and session history."""
+import asyncio
+from datetime import date, datetime, timedelta, timezone
 import html
 import json
-from typing import Any, AsyncGenerator, Dict, Optional, Tuple
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status as http_status
+from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query, Request, Response, status as http_status
 from fastapi.responses import StreamingResponse
 from app.core.logging import get_logger, request_id_ctx
 from app.core.security import (
+    get_current_student,
     is_admin_request,
     require_admin,
     resolve_student_or_admin,
+    safe_error_detail,
     sanitize_content_disposition_filename,
 )
 from app.core.telemetry import start_span
@@ -19,9 +23,20 @@ from app.models.chat_model import (
     ChatRequest,
     ChatResponse,
     GpaConfigModel,
+    NotificationAckRequest,
+    NotificationAckResponse,
+    ProactiveAlertItem,
+    ProactiveNotificationsResponse,
     SessionListResponse,
     SessionMetadata,
     SessionUpdateRequest,
+    StudentMemoryClearResponse,
+    StudentMemoryResponse,
+)
+from app.services.agent.memory import (
+    extract_and_update_student_memory,
+    has_meaningful_memory,
+    serialize_memory_profile,
 )
 from app.services.agent.orchestrator import agent_orchestrator
 from app.services.rag.rag_pipeline import rag_pipeline
@@ -60,6 +75,43 @@ def _build_turn_span_attrs(
         "question_length": len(payload.question or ""),
         "stream": stream,
     }
+
+
+def _verify_authenticated_student_idor(
+    student_payload: Dict[str, Any],
+    requested_student_id: Optional[str],
+    endpoint_name: str,
+) -> str:
+    """Extract authenticated student_id from HMAC token and reject cross-student MSSV spoofing (403)."""
+    auth_student_id = str(student_payload.get("sub") or "").strip()
+    clean_requested = requested_student_id.strip() if isinstance(requested_student_id, str) and requested_student_id.strip() else None
+    if clean_requested and clean_requested != auth_student_id:
+        logger.warning(
+            "Cross-student access blocked on %s (token=%s, requested=%s)",
+            endpoint_name,
+            auth_student_id,
+            clean_requested,
+            extra={
+                "stage": "authz",
+                "event": "authz_student_idor_denied",
+                "status": "error",
+                "meta": {
+                    "endpoint": endpoint_name,
+                    "token_student_id": auth_student_id,
+                    "requested_student_id": clean_requested,
+                },
+            },
+        )
+        raise HTTPException(
+            status_code=http_status.HTTP_403_FORBIDDEN,
+            detail="Không được phép truy cập hoặc chỉnh sửa dữ liệu của sinh viên khác.",
+        )
+    return auth_student_id
+
+
+def _today_vn() -> date:
+    """Return current calendar date in Vietnam timezone (UTC+7)."""
+    return datetime.now(timezone(timedelta(hours=7))).date()
 
 
 async def _verify_session_access(
@@ -154,11 +206,13 @@ async def get_admin_stats_endpoint(_: Dict[str, Any] = Depends(require_admin)) -
     """Retrieve administrative metrics across all collections."""
     try:
         return await chat_repo.get_admin_stats()
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.error("Error fetching admin stats: %s", exc, exc_info=True)
+        logger.exception("Error fetching admin stats")
         raise HTTPException(
             status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Lỗi khi lấy thống kê hệ thống từ cơ sở dữ liệu: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi lấy thống kê hệ thống từ cơ sở dữ liệu.", exc),
         ) from exc
 
 
@@ -174,11 +228,13 @@ async def get_admin_overview_details_endpoint(
     """Retrieve list of registered students and recent chat sessions for admin inspection."""
     try:
         return await chat_repo.get_admin_overview_details(limit=limit)
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.error("Error fetching admin overview details: %s", exc, exc_info=True)
+        logger.exception("Error fetching admin overview details")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi lấy dữ liệu chi tiết quản trị: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi lấy dữ liệu chi tiết quản trị.", exc),
         ) from exc
 
 
@@ -226,11 +282,116 @@ async def export_sessions_json(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error exporting sessions JSON: %s", exc, exc_info=True)
+        logger.exception("Error exporting sessions JSON")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xuất dữ liệu JSON Backup: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi xuất dữ liệu JSON Backup.", exc),
         ) from exc
+
+
+MAX_IMPORT_JSON_BYTES: int = 2 * 1024 * 1024  # 2 MB
+MAX_IMPORT_MESSAGES: int = 500
+MAX_IMPORT_MESSAGE_CONTENT_LEN: int = 20_000
+ALLOWED_IMPORT_ROLES: frozenset[str] = frozenset({"user", "assistant"})
+
+_IMPORT_SESSION_KEYS = frozenset(
+    {
+        "session_id",
+        "title",
+        "is_pinned",
+        "created_at",
+        "updated_at",
+        "is_deleted",
+        "deleted_at",
+        "message_count",
+    }
+)
+_IMPORT_MESSAGE_KEYS = frozenset(
+    {
+        "session_id",
+        "role",
+        "content",
+        "timestamp",
+        "sources",
+        "needs_human_review",
+        "escalation_reason",
+        "do_tin_cay",
+    }
+)
+
+
+def _validate_and_sanitize_import_payload(data: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """Strictly validate imported JSON backup schema and strip untrusted identity fields."""
+    if not data or not isinstance(data, dict):
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail="Cấu trúc tệp sao lưu JSON phải là một đối tượng JSON hợp lệ (dict).",
+        )
+
+    raw_sessions = data.get("sessions", [])
+    raw_messages = data.get("messages", [])
+    if not isinstance(raw_sessions, list) or not isinstance(raw_messages, list):
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail="Trường 'sessions' và 'messages' trong JSON sao lưu phải là danh sách hợp lệ.",
+        )
+
+    if len(raw_messages) > MAX_IMPORT_MESSAGES:
+        raise HTTPException(
+            status_code=http_status.HTTP_400_BAD_REQUEST,
+            detail=f"Số lượng tin nhắn khôi phục ({len(raw_messages)}) vượt quá giới hạn tối đa {MAX_IMPORT_MESSAGES} tin nhắn.",
+        )
+
+    sanitized_sessions: List[Dict[str, Any]] = []
+    for item in raw_sessions:
+        if not isinstance(item, dict):
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Mỗi phần tử trong 'sessions' phải là một đối tượng JSON hợp lệ.",
+            )
+        raw_sid = item.get("session_id")
+        if not isinstance(raw_sid, str) or not raw_sid.strip() or len(raw_sid.strip()) > 128:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Mỗi session trong 'sessions' phải có 'session_id' dạng chuỗi hợp lệ (<= 128 ký tự).",
+            )
+        clean_sess = {k: item[k] for k in _IMPORT_SESSION_KEYS if k in item}
+        clean_sess["session_id"] = raw_sid.strip()
+        sanitized_sessions.append(clean_sess)
+
+    sanitized_messages: List[Dict[str, Any]] = []
+    for item in raw_messages:
+        if not isinstance(item, dict):
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Mỗi phần tử trong 'messages' phải là một đối tượng JSON hợp lệ.",
+            )
+        raw_sid = item.get("session_id")
+        if not isinstance(raw_sid, str) or not raw_sid.strip() or len(raw_sid.strip()) > 128:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Mỗi tin nhắn trong 'messages' phải có 'session_id' hợp lệ (<= 128 ký tự).",
+            )
+        role_val = item.get("role")
+        if not isinstance(role_val, str) or role_val not in ALLOWED_IMPORT_ROLES:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail="Trường 'role' của mỗi tin nhắn chỉ được phép là 'user' hoặc 'assistant'.",
+            )
+        content_val = item.get("content")
+        if not isinstance(content_val, str) or len(content_val) > MAX_IMPORT_MESSAGE_CONTENT_LEN:
+            raise HTTPException(
+                status_code=http_status.HTTP_400_BAD_REQUEST,
+                detail=f"Nội dung tin nhắn phải là chuỗi và tối đa {MAX_IMPORT_MESSAGE_CONTENT_LEN} ký tự.",
+            )
+        clean_msg = {k: item[k] for k in _IMPORT_MESSAGE_KEYS if k in item}
+        clean_msg["session_id"] = raw_sid.strip()
+        sanitized_messages.append(clean_msg)
+
+    return {
+        "sessions": sanitized_sessions,
+        "messages": sanitized_messages,
+    }
 
 
 @router.post(
@@ -239,49 +400,73 @@ async def export_sessions_json(
     description="Khôi phục toàn bộ phiên và tin nhắn từ tệp sao lưu JSON hoặc payload JSON vào MongoDB.",
 )
 async def import_sessions_json(request: Request) -> Dict[str, Any]:
-    """Import sessions and messages from backup file or JSON payload."""
+    """Import sessions and messages from backup file or JSON payload with size & schema validation."""
     try:
-        verified_base_sid, is_admin = resolve_student_or_admin(
+        verified_sid, is_admin = resolve_student_or_admin(
             request,
             requested_student_id=None,
             require_auth=True,
         )
 
+        # Always bind ownership to the authenticated session (ignore student_id inside payload)
+        if not is_admin:
+            effective_sid: Optional[str] = verified_sid
+        else:
+            q_sid = request.query_params.get("student_id")
+            effective_sid = q_sid.strip() if isinstance(q_sid, str) and q_sid.strip() else None
+
+        content_length_raw = request.headers.get("content-length", "").strip()
+        if content_length_raw.isdigit() and int(content_length_raw) > MAX_IMPORT_JSON_BYTES:
+            raise HTTPException(
+                status_code=http_status.HTTP_413_CONTENT_TOO_LARGE,
+                detail="Dung lượng dữ liệu sao lưu vượt quá giới hạn tối đa 2 MB.",
+            )
+
         data: Any = None
-        target_sid: Optional[str] = None
         content_type = request.headers.get("content-type", "").lower()
 
         if "multipart/form-data" in content_type:
             form = await request.form()
             file_obj = form.get("file")
-            sid_val = form.get("student_id")
-            if sid_val and isinstance(sid_val, str) and sid_val.strip():
-                target_sid = sid_val.strip()
             if file_obj and hasattr(file_obj, "read"):
-                content = await file_obj.read()
-                data = json.loads(content.decode("utf-8"))
+                chunks: List[bytes] = []
+                total_bytes = 0
+                while True:
+                    chunk = await file_obj.read(256 * 1024)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_IMPORT_JSON_BYTES:
+                        raise HTTPException(
+                            status_code=http_status.HTTP_413_CONTENT_TOO_LARGE,
+                            detail="Tệp JSON sao lưu vượt quá giới hạn tối đa 2 MB.",
+                        )
+                    chunks.append(chunk)
+                raw_bytes = b"".join(chunks)
+                if raw_bytes:
+                    data = json.loads(raw_bytes.decode("utf-8"))
         else:
-            body_bytes = await request.body()
+            body_chunks: List[bytes] = []
+            total_bytes = 0
+            async for chunk in request.stream():
+                if not chunk:
+                    continue
+                total_bytes += len(chunk)
+                if total_bytes > MAX_IMPORT_JSON_BYTES:
+                    raise HTTPException(
+                        status_code=http_status.HTTP_413_CONTENT_TOO_LARGE,
+                        detail="Payload JSON sao lưu vượt quá giới hạn tối đa 2 MB.",
+                    )
+                body_chunks.append(chunk)
+            body_bytes = b"".join(body_chunks)
             if body_bytes:
                 parsed = json.loads(body_bytes.decode("utf-8"))
                 if isinstance(parsed, dict) and "payload" in parsed:
                     data = parsed.get("payload")
-                    target_sid = parsed.get("student_id")
                 elif isinstance(parsed, dict) and "backup_data" in parsed:
                     data = parsed.get("backup_data")
-                    target_sid = parsed.get("student_id")
                 else:
                     data = parsed
-
-        if not target_sid and request.query_params.get("student_id"):
-            target_sid = request.query_params.get("student_id").strip()
-
-        verified_sid, is_admin = resolve_student_or_admin(
-            request,
-            requested_student_id=target_sid,
-            require_auth=True,
-        )
-        effective_sid = target_sid if is_admin else (verified_sid or verified_base_sid)
 
         if not data:
             raise HTTPException(
@@ -289,30 +474,26 @@ async def import_sessions_json(request: Request) -> Dict[str, Any]:
                 detail="Vui lòng cung cấp tệp JSON sao lưu (.json) hoặc payload JSON.",
             )
 
-        if not isinstance(data, dict):
-            raise HTTPException(
-                status_code=http_status.HTTP_400_BAD_REQUEST,
-                detail="Cấu trúc tệp sao lưu JSON phải là một đối tượng JSON hợp lệ (dict).",
-            )
+        sanitized_backup = _validate_and_sanitize_import_payload(data)
 
         result = await chat_repo.import_student_data(
-            backup_data=data,
+            backup_data=sanitized_backup,
             student_id=effective_sid,
             is_admin=is_admin,
         )
         return result
-    except json.JSONDecodeError as err:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         raise HTTPException(
             status_code=http_status.HTTP_400_BAD_REQUEST,
-            detail=f"Tệp sao lưu không đúng định dạng JSON: {str(err)}",
+            detail="Tệp sao lưu không đúng định dạng JSON UTF-8 hợp lệ.",
         )
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error importing sessions JSON: %s", exc, exc_info=True)
+        logger.exception("Error importing sessions JSON")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi khôi phục dữ liệu từ file sao lưu: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi khôi phục dữ liệu từ file sao lưu.", exc),
         ) from exc
 
 
@@ -340,11 +521,13 @@ async def list_chat_sessions(
     try:
         sessions = await chat_repo.list_sessions(limit=limit, student_id=effective_sid, status=status)
         return SessionListResponse(total_sessions=len(sessions), sessions=sessions)
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.error("Error listing chat sessions: %s", exc, exc_info=True)
+        logger.exception("Error listing chat sessions")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi lấy danh sách cuộc trò chuyện: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi lấy danh sách cuộc trò chuyện.", exc),
         ) from exc
 
 
@@ -377,10 +560,10 @@ async def update_chat_session(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error updating session %s: %s", session_id, exc, exc_info=True)
+        logger.exception("Error updating session %s", session_id)
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi cập nhật phiên trò chuyện: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi cập nhật phiên trò chuyện.", exc),
         ) from exc
 
 
@@ -567,10 +750,10 @@ body {{
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error exporting Word document for session %s: %s", session_id, exc, exc_info=True)
+        logger.exception("Error exporting Word document for session %s", session_id)
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xuất file Word: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi xuất file Word.", exc),
         ) from exc
 
 
@@ -579,7 +762,11 @@ body {{
     summary="Hỏi đáp quy chế dạng Server-Sent Events (SSE)",
     description="Stream trực tiếp câu trả lời từng token kèm sự kiện trích dẫn nguồn văn bản (sources).",
 )
-async def chat_stream_endpoint(payload: ChatRequest, http_request: Request) -> StreamingResponse:
+async def chat_stream_endpoint(
+    payload: ChatRequest,
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+) -> StreamingResponse:
     """Stream response tokens using Server-Sent Events (SSE)."""
     try:
         resolved_student_id, is_admin = _resolve_current_user(http_request, payload.student_id)
@@ -589,6 +776,14 @@ async def chat_stream_endpoint(payload: ChatRequest, http_request: Request) -> S
             is_admin,
             channel="stream",
         )
+
+        if resolved_student_id and not payload.session_id.startswith("temp_"):
+            background_tasks.add_task(
+                extract_and_update_student_memory,
+                chat_repo,
+                resolved_student_id,
+                payload.question,
+            )
 
         event_generator = agent_orchestrator.run_stream(
             session_id=payload.session_id,
@@ -617,14 +812,15 @@ async def chat_stream_endpoint(payload: ChatRequest, http_request: Request) -> S
             _traced_event_stream(),
             media_type="text/event-stream",
             headers=headers,
+            background=background_tasks,
         )
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error in chat stream endpoint: %s", exc, exc_info=True)
+        logger.exception("Error in chat stream endpoint")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xử lý hội thoại streaming: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi xử lý hội thoại streaming.", exc),
         ) from exc
 
 
@@ -640,7 +836,11 @@ async def chat_stream_endpoint(payload: ChatRequest, http_request: Request) -> S
     summary="Hỏi đáp quy chế trả lời một lần (Non-streaming)",
     description="Xử lý toàn bộ quy trình RAG và trả về câu trả lời hoàn chỉnh kèm danh mục trích dẫn.",
 )
-async def chat_message_endpoint(payload: ChatRequest, http_request: Request) -> ChatResponse:
+async def chat_message_endpoint(
+    payload: ChatRequest,
+    http_request: Request,
+    background_tasks: BackgroundTasks,
+) -> ChatResponse:
     """Non-streaming chat endpoint returning a complete synthesized answer."""
     try:
         resolved_student_id, is_admin = _resolve_current_user(http_request, payload.student_id)
@@ -650,6 +850,14 @@ async def chat_message_endpoint(payload: ChatRequest, http_request: Request) -> 
             is_admin,
             channel="message",
         )
+
+        if resolved_student_id and not payload.session_id.startswith("temp_"):
+            background_tasks.add_task(
+                extract_and_update_student_memory,
+                chat_repo,
+                resolved_student_id,
+                payload.question,
+            )
 
         turn_attrs = _build_turn_span_attrs(payload, resolved_student_id, stream=False)
         with start_span("chat.turn", attributes=turn_attrs, is_root_turn=True):
@@ -666,10 +874,10 @@ async def chat_message_endpoint(payload: ChatRequest, http_request: Request) -> 
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error in chat message endpoint: %s", exc, exc_info=True)
+        logger.exception("Error in chat message endpoint")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xử lý hội thoại: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi xử lý hội thoại.", exc),
         ) from exc
 
 
@@ -696,10 +904,10 @@ async def get_chat_history(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error fetching history for session %s: %s", session_id, exc, exc_info=True)
+        logger.exception("Error fetching history for session %s", session_id)
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi truy xuất lịch sử phiên chat: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi truy xuất lịch sử phiên chat.", exc),
         ) from exc
 
 
@@ -739,10 +947,10 @@ async def clear_all_chat_sessions(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error clearing all sessions: %s", exc, exc_info=True)
+        logger.exception("Error clearing all sessions")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xóa toàn bộ lịch sử: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi xóa toàn bộ lịch sử.", exc),
         ) from exc
 
 
@@ -782,10 +990,10 @@ async def empty_trash_sessions(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error emptying trash: %s", exc, exc_info=True)
+        logger.exception("Error emptying trash")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi làm trống thùng rác: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi làm trống thùng rác.", exc),
         ) from exc
 
 
@@ -821,10 +1029,10 @@ async def clear_chat_history(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error soft-deleting session %s: %s", session_id, exc, exc_info=True)
+        logger.exception("Error soft-deleting session %s", session_id)
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xóa mềm phiên trò chuyện: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi xóa mềm phiên trò chuyện.", exc),
         ) from exc
 
 
@@ -855,10 +1063,10 @@ async def restore_chat_session(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error restoring session %s: %s", session_id, exc, exc_info=True)
+        logger.exception("Error restoring session %s", session_id)
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi khôi phục phiên trò chuyện: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi khôi phục phiên trò chuyện.", exc),
         ) from exc
 
 
@@ -889,10 +1097,10 @@ async def permanent_delete_chat_session(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error permanently deleting session %s: %s", session_id, exc, exc_info=True)
+        logger.exception("Error permanently deleting session %s", session_id)
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xóa vĩnh viễn phiên: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi xóa vĩnh viễn phiên.", exc),
         ) from exc
 
 
@@ -906,11 +1114,13 @@ async def get_gpa_config_endpoint() -> GpaConfigModel:
     """Fetch active GPA calculation and scholarship rules."""
     try:
         return await chat_repo.get_gpa_config()
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.error("Error retrieving GPA config: %s", exc, exc_info=True)
+        logger.exception("Error retrieving GPA config")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi lấy cấu hình công thức GPA: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi lấy cấu hình công thức GPA.", exc),
         ) from exc
 
 
@@ -940,10 +1150,10 @@ async def update_gpa_config_endpoint(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error updating GPA config: %s", exc, exc_info=True)
+        logger.exception("Error updating GPA config")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi lưu cấu hình công thức GPA: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi lưu cấu hình công thức GPA.", exc),
         ) from exc
 
 
@@ -957,10 +1167,249 @@ async def reset_gpa_config_endpoint(_: Dict[str, Any] = Depends(require_admin)) 
     """Reset GPA formula to standard official NTU academic regulation."""
     try:
         return await chat_repo.reset_gpa_config()
+    except HTTPException:
+        raise
     except Exception as exc:
-        logger.error("Error resetting GPA config: %s", exc, exc_info=True)
+        logger.exception("Error resetting GPA config")
         raise HTTPException(
             status_code=http_status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi khôi phục công thức GPA mặc định: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi khôi phục công thức GPA mặc định.", exc),
         ) from exc
+
+
+# =============================================================================
+# STUDENT LONG-TERM MEMORY & PROACTIVE IN-APP NOTIFICATIONS (ANTI-IDOR)
+# =============================================================================
+
+_HITL_ACTION_LABELS: Dict[str, str] = {
+    "phuc_khao": "Phúc khảo điểm",
+    "bao_luu": "Bảo lưu kết quả",
+    "cap_bang_diem": "Cấp bảng điểm",
+    "hoan_thi": "Hoãn thi",
+    "mien_hoc_phan": "Miễn học phần",
+    "xin_chuyen_nganh": "Chuyển ngành",
+}
+
+
+@router.get(
+    "/memory",
+    response_model=StudentMemoryResponse,
+    summary="Xem hồ sơ bộ nhớ dài hạn của sinh viên đang đăng nhập",
+    description="Trả về các dữ kiện học vụ được EduBot tự động ghi nhớ xuyên phiên cho chính sinh viên sở hữu token.",
+)
+async def get_student_memory_endpoint(
+    student_payload: Dict[str, Any] = Depends(get_current_student),
+    student_id: Optional[str] = Query(None, description="MSSV tùy chọn (phải khớp token)"),
+) -> StudentMemoryResponse:
+    """Return cross-session long-term memory for the authenticated student."""
+    auth_sid = _verify_authenticated_student_idor(student_payload, student_id, "GET /chat/memory")
+    profile = await chat_repo.get_student_memory(auth_sid)
+    return StudentMemoryResponse(
+        student_id=auth_sid,
+        memory_profile=profile,
+        serialized_context=serialize_memory_profile(profile),
+        has_memory=has_meaningful_memory(profile),
+    )
+
+
+@router.delete(
+    "/memory",
+    response_model=StudentMemoryClearResponse,
+    summary="Xóa bộ nhớ dài hạn của sinh viên đang đăng nhập",
+    description="Xóa sạch trường memory_profile trong hồ sơ sinh viên theo yêu cầu của chính chủ.",
+)
+async def clear_student_memory_endpoint(
+    student_payload: Dict[str, Any] = Depends(get_current_student),
+    student_id: Optional[str] = Query(None, description="MSSV tùy chọn (phải khớp token)"),
+) -> StudentMemoryClearResponse:
+    """Delete cross-session memory_profile for the authenticated student."""
+    auth_sid = _verify_authenticated_student_idor(student_payload, student_id, "DELETE /chat/memory")
+    cleared = await chat_repo.clear_student_memory(auth_sid)
+    return StudentMemoryClearResponse(
+        status="success",
+        student_id=auth_sid,
+        cleared=cleared,
+        message="Đã xóa sạch dữ liệu ghi nhớ dài hạn của bạn.",
+    )
+
+
+@router.get(
+    "/notifications",
+    response_model=ProactiveNotificationsResponse,
+    summary="Lấy thông báo & cảnh báo học vụ chủ động cho sinh viên",
+    description="Tổng hợp thuần Python (0 LLM call) các đơn HITL Giáo vụ vừa duyệt/từ chối, cảnh báo GPA và nhắc hạn ĐATN.",
+)
+async def get_proactive_notifications_endpoint(
+    student_payload: Dict[str, Any] = Depends(get_current_student),
+    student_id: Optional[str] = Query(None, description="MSSV tùy chọn (phải khớp token)"),
+) -> ProactiveNotificationsResponse:
+    """Compute proactive in-app notifications purely deterministically (0 LLM calls)."""
+    auth_sid = _verify_authenticated_student_idor(
+        student_payload,
+        student_id,
+        "GET /chat/notifications",
+    )
+
+    resolved_hitl, memory_profile, proactive_cfg = await asyncio.gather(
+        chat_repo.list_unnotified_resolved_hitl(auth_sid, limit=20),
+        chat_repo.get_student_memory(auth_sid),
+        chat_repo.get_proactive_config(),
+    )
+
+    alerts: List[ProactiveAlertItem] = []
+
+    # 1. HITL decisions pending student acknowledgement
+    for item in resolved_hitl:
+        req_id = str(item.get("request_id") or "").strip()
+        if not req_id:
+            continue
+        status_val = str(item.get("status") or "").strip().lower()
+        action_type = str(item.get("action_type") or "").strip()
+        action_label = _HITL_ACTION_LABELS.get(action_type, action_type or "Thủ tục học vụ")
+        admin_note = str(item.get("admin_note") or item.get("review_note") or "").strip()
+        summary_text = str(item.get("summary") or "").strip()
+
+        is_approved = status_val == "approved"
+        severity = "success" if is_approved else "error"
+        status_phrase = "đã được Giáo vụ phê duyệt" if is_approved else "đã bị Giáo vụ từ chối"
+        msg_parts: List[str] = []
+        if summary_text:
+            msg_parts.append(f"Nội dung: {summary_text}.")
+        if admin_note:
+            msg_parts.append(f"Phản hồi Giáo vụ: {admin_note}.")
+        else:
+            msg_parts.append("Vui lòng liên hệ Phòng Giáo vụ nếu cần hướng dẫn thêm.")
+
+        alerts.append(
+            ProactiveAlertItem(
+                id=f"hitl:{req_id}",
+                type="hitl_resolved",
+                severity=severity,
+                title=f"Đơn {action_label} ({req_id}) {status_phrase}",
+                message=" ".join(msg_parts),
+                ackable=True,
+                request_id=req_id,
+                metadata={
+                    "status": status_val,
+                    "action_type": action_type,
+                    "admin_note": admin_note,
+                    "resolved_at": item.get("resolved_at") or item.get("reviewed_at"),
+                },
+            )
+        )
+
+    unread_hitl_count = len(alerts)
+
+    # 2. GPA warning check (pure Python threshold check on memory_profile.current_gpa)
+    raw_gpa = memory_profile.get("current_gpa") if isinstance(memory_profile, dict) else None
+    try:
+        gpa_threshold = float(proactive_cfg.get("gpa_warning_threshold", 2.0))
+    except (TypeError, ValueError):
+        gpa_threshold = 2.0
+
+    if raw_gpa is not None:
+        try:
+            gpa_val = float(raw_gpa)
+            if gpa_val < gpa_threshold:
+                alerts.append(
+                    ProactiveAlertItem(
+                        id="gpa:warning",
+                        type="gpa_warning",
+                        severity="warning",
+                        title=f"Cảnh báo học vụ: GPA hiện tại ({gpa_val:.2f}) thấp hơn ngưỡng {gpa_threshold:.2f}",
+                        message=(
+                            f"Điểm trung bình tích lũy đã ghi nhận của bạn là {gpa_val:.2f}/4.0, "
+                            f"dưới ngưỡng cảnh báo {gpa_threshold:.2f}. Hãy cân nhắc học cải thiện điểm hoặc liên hệ Cố vấn học tập nhé."
+                        ),
+                        ackable=False,
+                        metadata={
+                            "current_gpa": gpa_val,
+                            "gpa_warning_threshold": gpa_threshold,
+                        },
+                    )
+                )
+        except (TypeError, ValueError):
+            pass
+
+    # 3. Upcoming DATN deadline reminder
+    raw_deadline = proactive_cfg.get("datn_deadline")
+    if isinstance(raw_deadline, str) and raw_deadline.strip():
+        try:
+            deadline_date = date.fromisoformat(raw_deadline.strip())
+            try:
+                warn_days = max(1, int(proactive_cfg.get("datn_warn_days", 30) or 30))
+            except (TypeError, ValueError):
+                warn_days = 30
+            try:
+                gpa_datn_min = float(proactive_cfg.get("gpa_datn_min", 2.0) or 2.0)
+            except (TypeError, ValueError):
+                gpa_datn_min = 2.0
+
+            days_remaining = (deadline_date - _today_vn()).days
+            if 0 <= days_remaining <= warn_days:
+                time_hint = "hôm nay" if days_remaining == 0 else f"còn {days_remaining} ngày"
+                alerts.append(
+                    ProactiveAlertItem(
+                        id=f"datn:{deadline_date.isoformat()}",
+                        type="datn_deadline",
+                        severity="warning" if days_remaining <= 7 else "info",
+                        title=f"Nhắc hạn nộp Đồ án Tốt nghiệp ({deadline_date.strftime('%d/%m/%Y')})",
+                        message=(
+                            f"Chỉ {time_hint} tới mốc ĐATN ({deadline_date.strftime('%d/%m/%Y')}). "
+                            f"Bạn nhớ kiểm tra điều kiện GPA ≥ {gpa_datn_min:.2f} và đủ tín chỉ tích lũy theo quy chế nhé!"
+                        ),
+                        ackable=False,
+                        metadata={
+                            "datn_deadline": deadline_date.isoformat(),
+                            "days_remaining": days_remaining,
+                            "datn_warn_days": warn_days,
+                            "gpa_datn_min": gpa_datn_min,
+                        },
+                    )
+                )
+        except ValueError:
+            logger.debug("Ignored invalid datn_deadline value: %r", raw_deadline)
+
+    return ProactiveNotificationsResponse(
+        student_id=auth_sid,
+        total=len(alerts),
+        unread_hitl_count=unread_hitl_count,
+        alerts=alerts,
+    )
+
+
+@router.post(
+    "/notifications/ack",
+    response_model=NotificationAckResponse,
+    summary="Xác nhận đã xem thông báo kết quả duyệt đơn HITL",
+    description="Đánh dấu student_notified=true cho các đơn HITL thuộc quyền sở hữu của sinh viên đang đăng nhập.",
+)
+async def ack_proactive_notifications_endpoint(
+    student_payload: Dict[str, Any] = Depends(get_current_student),
+    payload: Optional[NotificationAckRequest] = Body(default=None),
+    student_id: Optional[str] = Query(None, description="MSSV tùy chọn (phải khớp token)"),
+) -> NotificationAckResponse:
+    """Acknowledge resolved HITL notifications strictly scoped to the authenticated student."""
+    auth_sid = _verify_authenticated_student_idor(
+        student_payload,
+        student_id,
+        "POST /chat/notifications/ack",
+    )
+    if payload and payload.student_id:
+        _verify_authenticated_student_idor(
+            student_payload,
+            payload.student_id,
+            "POST /chat/notifications/ack",
+        )
+
+    request_ids = payload.request_ids if payload else None
+    acked_count = await chat_repo.ack_student_hitl_notifications(
+        auth_sid,
+        request_ids=request_ids,
+    )
+    return NotificationAckResponse(
+        status="success",
+        student_id=auth_sid,
+        acknowledged_count=acked_count,
+    )
 

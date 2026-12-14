@@ -1,5 +1,5 @@
 """Data models and Pydantic schemas for chat sessions, messages, streaming chunks, and academic metrics."""
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, Field, field_validator
 
@@ -235,6 +235,10 @@ class StudentModel(BaseModel):
     full_name: str = Field(..., description="Họ và tên sinh viên")
     faculty: Optional[str] = Field("Công nghệ Thông tin", description="Khoa / Ngành đào tạo")
     role: Literal["student", "admin"] = Field("student", description="Vai trò ('student' hoặc 'admin')")
+    memory_profile: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Hồ sơ bộ nhớ dài hạn xuyên phiên của sinh viên",
+    )
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
         description="Thời điểm khởi tạo hồ sơ",
@@ -302,6 +306,12 @@ class HitlApprovalItem(BaseModel):
     reviewed_by: Optional[str] = Field(default=None, description="Người xử lý phê duyệt")
     reviewed_at: Optional[datetime] = Field(default=None, description="Thời điểm phê duyệt/từ chối")
     review_note: str = Field(default="", description="Ghi chú từ Giáo vụ")
+    resolved_at: Optional[datetime] = Field(default=None, description="Thời điểm Giáo vụ chốt quyết định")
+    admin_note: str = Field(default="", description="Phản hồi của Giáo vụ gửi sinh viên")
+    student_notified: bool = Field(
+        default=False,
+        description="Sinh viên đã xác nhận xem thông báo kết quả duyệt đơn hay chưa",
+    )
 
 
 class StudentLoginResponse(BaseModel):
@@ -364,7 +374,127 @@ class GpaConfigModel(BaseModel):
     final_weight: int = Field(default=60, ge=0, le=100, description="Trọng số điểm thi kết thúc học phần %")
     grade_scale: List[GradeScaleItem] = Field(default_factory=list, description="Danh sách quy đổi thang điểm")
     scholarship_rules: ScholarshipRules = Field(default_factory=ScholarshipRules, description="Quy chế học bổng và cảnh báo")
+    datn_deadline: Optional[str] = Field(
+        default="2026-06-15",
+        description="Hạn nộp Đồ án Tốt nghiệp (YYYY-MM-DD, để trống nếu tắt nhắc hạn)",
+    )
+    datn_warn_days: int = Field(
+        default=30,
+        ge=1,
+        le=365,
+        description="Số ngày trước hạn ĐATN bắt đầu nhắc chủ động",
+    )
+    gpa_warning_threshold: float = Field(
+        default=2.0,
+        ge=0.0,
+        le=4.0,
+        description="Ngưỡng cảnh báo GPA chủ động (thang 4.0)",
+    )
+    gpa_datn_min: float = Field(
+        default=2.0,
+        ge=0.0,
+        le=4.0,
+        description="Ngưỡng GPA tối thiểu đủ điều kiện nhận Đồ án Tốt nghiệp",
+    )
     updated_at: datetime = Field(
         default_factory=lambda: datetime.now(timezone.utc),
         description="Thời điểm cập nhật cấu hình",
     )
+
+    @field_validator("datn_deadline", mode="before")
+    @classmethod
+    def _validate_datn_deadline(cls, value: Any) -> Optional[str]:
+        if value is None:
+            return None
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value.isoformat()
+        if isinstance(value, datetime):
+            return value.date().isoformat()
+        clean = str(value).strip()
+        if not clean:
+            return None
+        try:
+            parsed = date.fromisoformat(clean)
+        except ValueError as exc:
+            raise ValueError("Hạn nộp ĐATN phải đúng định dạng YYYY-MM-DD.") from exc
+        return parsed.isoformat()
+
+
+class StudentMemoryProfile(BaseModel):
+    """Structured cross-session student long-term memory stored in students.memory_profile."""
+
+    cohort: Optional[str] = Field(default=None, description="Khóa học (ví dụ: K23)")
+    major: Optional[str] = Field(default=None, description="Chuyên ngành / Khoa")
+    current_gpa: Optional[float] = Field(default=None, ge=0.0, le=4.0, description="GPA hiện tại (thang 4.0)")
+    owed_credits: Optional[int] = Field(default=None, ge=0, le=200, description="Tổng tín chỉ đang nợ")
+    owed_courses: List[str] = Field(default_factory=list, description="Danh sách môn đang nợ / học lại")
+    academic_notes: List[str] = Field(default_factory=list, description="Ghi chú tình trạng học vụ")
+    updated_at: Optional[datetime] = Field(default=None, description="Thời điểm cập nhật bộ nhớ")
+
+
+class StudentMemoryResponse(BaseModel):
+    """Response returning student long-term memory profile."""
+
+    student_id: str = Field(..., description="MSSV sở hữu bộ nhớ")
+    memory_profile: Dict[str, Any] = Field(default_factory=dict, description="Hồ sơ bộ nhớ dài hạn")
+    serialized_context: str = Field(default="", description="Nội dung tóm tắt nạp vào ngữ cảnh")
+    has_memory: bool = Field(default=False, description="Có dữ liệu ghi nhớ hay chưa")
+
+
+class StudentMemoryClearResponse(BaseModel):
+    """Response confirming deletion of student long-term memory."""
+
+    status: str = Field(default="success")
+    student_id: str = Field(..., description="MSSV đã xóa bộ nhớ")
+    cleared: bool = Field(default=True)
+    message: str = Field(default="Đã xóa hồ sơ ghi nhớ dài hạn.")
+
+
+class ProactiveAlertItem(BaseModel):
+    """Individual proactive alert delivered to an authenticated student."""
+
+    id: str = Field(..., description="Mã định danh cảnh báo")
+    type: Literal["hitl_resolved", "gpa_warning", "datn_deadline"] = Field(
+        ...,
+        description="Phân loại thông báo chủ động",
+    )
+    severity: Literal["info", "success", "warning", "error"] = Field(
+        default="info",
+        description="Mức độ hiển thị trên giao diện",
+    )
+    title: str = Field(..., description="Tiêu đề ngắn gọn")
+    message: str = Field(..., description="Nội dung thông báo chi tiết")
+    ackable: bool = Field(default=False, description="Có thể bấm 'Đã xem' để đánh dấu đã nhận hay không")
+    request_id: Optional[str] = Field(default=None, description="Mã đơn HITL liên quan (nếu có)")
+    metadata: Dict[str, Any] = Field(default_factory=dict, description="Siêu dữ liệu bổ sung")
+
+
+class ProactiveNotificationsResponse(BaseModel):
+    """Response containing proactive in-app notifications for the logged-in student."""
+
+    student_id: str = Field(..., description="MSSV nhận thông báo")
+    total: int = Field(default=0, description="Tổng số cảnh báo/thông báo chủ động")
+    unread_hitl_count: int = Field(default=0, description="Số đơn HITL mới được duyệt/từ chối chưa xem")
+    alerts: List[ProactiveAlertItem] = Field(default_factory=list)
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class NotificationAckRequest(BaseModel):
+    """Optional payload specifying HITL request IDs to acknowledge."""
+
+    request_ids: Optional[List[str]] = Field(
+        default=None,
+        description="Danh sách mã yêu cầu HITL cần đánh dấu đã xem; bỏ trống sẽ xác nhận tất cả đơn đã xử lý của sinh viên",
+    )
+    student_id: Optional[str] = Field(
+        default=None,
+        description="MSSV (tùy chọn, nếu truyền phải khớp token sinh viên)",
+    )
+
+
+class NotificationAckResponse(BaseModel):
+    """Response summarizing acknowledged HITL notifications."""
+
+    status: str = Field(default="success")
+    student_id: str = Field(..., description="MSSV xác nhận thông báo")
+    acknowledged_count: int = Field(default=0, description="Số đơn HITL đã đánh dấu đã xem")

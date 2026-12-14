@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # Application settings
     APP_NAME: str = Field(default="NTU EduBot API", description="Application display name")
     DEBUG: bool = Field(default=False, description="Enable debug mode and verbose logging")
+    TRUST_PROXY_HEADERS: bool = Field(
+        default=False,
+        description="Trust X-Forwarded-For and X-Real-IP headers from reverse proxy when resolving client IP",
+    )
     CORS_ALLOWED_ORIGINS: Union[List[str], str] = Field(
         default_factory=lambda: ["http://localhost:8000", "http://127.0.0.1:8000"],
         description="Explicit allowed CORS origins (CSV or JSON list; '*' excluded when credentials enabled)",
@@ -102,6 +106,7 @@ class Settings(BaseSettings):
     # Gemini AI Configuration (List of API keys for round-robin rotation and failover)
     GEMINI_API_KEYS: Union[List[str], str] = Field(
         default_factory=list,
+        validation_alias=AliasChoices("GEMINI_API_KEYS", "GEMINI_API_KEY"),
         description="List of Gemini API keys for round-robin rotation and failover",
     )
 
@@ -294,6 +299,9 @@ class Settings(BaseSettings):
     @classmethod
     def ensure_gemini_keys_list(cls, v: Any) -> List[str]:
         """Convert string input (comma-separated or JSON array) into a clean list of keys."""
+        def _clean(raw_item: Any) -> str:
+            return str(raw_item).strip(" \t\r\n'\"")
+
         if isinstance(v, str):
             clean = v.strip()
             if not clean:
@@ -302,12 +310,12 @@ class Settings(BaseSettings):
                 try:
                     loaded = json.loads(clean)
                     if isinstance(loaded, list):
-                        return [str(k).strip() for k in loaded if str(k).strip()]
+                        return [_clean(k) for k in loaded if _clean(k)]
                 except Exception:
                     pass
-            return [k.strip() for k in clean.split(",") if k.strip()]
+            return [_clean(k) for k in clean.split(",") if _clean(k)]
         elif isinstance(v, (list, tuple, set)):
-            return [str(k).strip() for k in v if str(k).strip()]
+            return [_clean(k) for k in v if _clean(k)]
         return []
 
     @field_validator("UPLOAD_DIR", "DATA_STORAGE_DIR", mode="after")

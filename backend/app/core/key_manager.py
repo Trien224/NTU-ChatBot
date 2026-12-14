@@ -11,6 +11,23 @@ from app.core.config import settings
 
 logger = logging.getLogger(__name__)
 
+VALID_GEMINI_KEY_PREFIXES = ("AIza", "AQ.")
+
+
+def clean_gemini_api_key(api_key: Optional[str]) -> str:
+    """Strip surrounding whitespace and single/double quotes from a Gemini API key."""
+    if not isinstance(api_key, str):
+        return ""
+    return api_key.strip(" \t\r\n'\"")
+
+
+def is_valid_gemini_key(api_key: Optional[str]) -> bool:
+    """Return True if the key matches supported Google Gemini API key prefixes (AIza / AQ.)."""
+    cleaned = clean_gemini_api_key(api_key)
+    if not cleaned:
+        return False
+    return any(cleaned.startswith(prefix) for prefix in VALID_GEMINI_KEY_PREFIXES)
+
 
 class GeminiKeyManager:
     """Thread-safe Round-Robin Manager with cooldown tracking and automated backup failover."""
@@ -36,21 +53,47 @@ class GeminiKeyManager:
         self._last_errors: Dict[str, str] = {}  # key -> last error message
         self._clients: Dict[str, Any] = {}  # key -> genai.Client cache
 
-        initial_keys = keys if keys is not None else settings.gemini_keys_list
+        if keys is not None:
+            initial_keys: Any = keys
+        else:
+            initial_keys = list(settings.gemini_keys_list or [])
+            if not initial_keys:
+                fallback_single = clean_gemini_api_key(getattr(settings, "GEMINI_API_KEY", None))
+                if fallback_single:
+                    initial_keys = [fallback_single]
         self.reload_keys(initial_keys)
 
-    def reload_keys(self, new_keys: List[str]) -> None:
+    def reload_keys(self, new_keys: Any) -> None:
         """Reload the key list and reset the state in a thread-safe manner.
 
         Args:
-            new_keys: New list of API keys to configure.
+            new_keys: New list or comma-separated string of API keys to configure.
         """
+        raw_items: List[str] = []
+        if isinstance(new_keys, str):
+            raw_items = new_keys.split(",")
+        elif isinstance(new_keys, (list, tuple, set)):
+            for item in new_keys:
+                if isinstance(item, str) and "," in item:
+                    raw_items.extend(item.split(","))
+                elif item is not None:
+                    raw_items.append(str(item))
+
         with self._lock:
-            self._keys = [k.strip() for k in new_keys if k and k.strip()]
+            cleaned_keys: List[str] = []
+            for k in raw_items:
+                cleaned = clean_gemini_api_key(k)
+                if cleaned and cleaned not in cleaned_keys:
+                    cleaned_keys.append(cleaned)
+            self._keys = cleaned_keys
             self._index = 0
             self._cooldowns.clear()
             self._clients.clear()
-            logger.info("GeminiKeyManager reloaded with %d keys.", len(self._keys))
+            logger.info(
+                "GeminiKeyManager reloaded with %d keys (%d valid AIza/AQ keys).",
+                len(self._keys),
+                len(self.valid_gemini_keys),
+            )
 
     def is_in_cooldown(self, api_key: str) -> bool:
         """Check whether a specific API key is currently in cooldown.
@@ -139,7 +182,11 @@ class GeminiKeyManager:
         """
         with self._lock:
             if not self._keys:
-                current_keys = settings.gemini_keys_list
+                current_keys = list(settings.gemini_keys_list or [])
+                if not current_keys:
+                    fallback_single = clean_gemini_api_key(getattr(settings, "GEMINI_API_KEY", None))
+                    if fallback_single:
+                        current_keys = [fallback_single]
                 if current_keys:
                     self.reload_keys(current_keys)
                 else:
@@ -253,6 +300,7 @@ class GeminiKeyManager:
         Returns:
             genai.Client: Reusable Google GenAI client instance.
         """
+        api_key = clean_gemini_api_key(api_key)
         if not api_key:
             api_key = self.get_next_key()
         with self._lock:
@@ -278,20 +326,30 @@ class GeminiKeyManager:
             return len([k for k in self._keys if self.is_in_cooldown(k)])
 
     @property
-    def valid_aiza_keys(self) -> List[str]:
-        """Return list of active non-cooldown keys starting with standard prefix 'AIza'.
+    def valid_gemini_keys(self) -> List[str]:
+        """Return list of active non-cooldown keys starting with supported Gemini prefixes ('AIza', 'AQ.').
 
-        If all 'AIza' keys are in cooldown, falls back to all configured 'AIza' keys.
+        If all valid keys are in cooldown, falls back to all configured valid keys.
         """
         with self._lock:
-            aiza_keys = [k for k in self._keys if k and k.startswith("AIza")]
-            active_aiza = [k for k in aiza_keys if not self.is_in_cooldown(k)]
-            return active_aiza if active_aiza else aiza_keys
+            valid_keys = [k for k in self._keys if is_valid_gemini_key(k)]
+            active_valid = [k for k in valid_keys if not self.is_in_cooldown(k)]
+            return active_valid if active_valid else valid_keys
+
+    @property
+    def has_valid_gemini_keys(self) -> bool:
+        """Check if any configured key matches supported Gemini prefixes ('AIza', 'AQ.')."""
+        return len(self.valid_gemini_keys) > 0
+
+    @property
+    def valid_aiza_keys(self) -> List[str]:
+        """Backward-compatible alias for valid_gemini_keys (supports both 'AIza' and 'AQ.')."""
+        return self.valid_gemini_keys
 
     @property
     def has_valid_aiza_keys(self) -> bool:
-        """Check if any configured key starts with 'AIza'."""
-        return len(self.valid_aiza_keys) > 0
+        """Backward-compatible alias for has_valid_gemini_keys."""
+        return self.has_valid_gemini_keys
 
     def get_status(self) -> Dict[str, Any]:
         """Return detailed diagnostic metrics of all managed keys."""
@@ -303,6 +361,7 @@ class GeminiKeyManager:
                 key_details.append({
                     "masked_key": masked,
                     "is_active": not in_cd,
+                    "is_valid_format": is_valid_gemini_key(k),
                     "cooldown_remaining_sec": round(self.get_remaining_cooldown(k), 1),
                     "success_count": self._success_counts.get(k, 0),
                     "error_count": self._error_counts.get(k, 0),

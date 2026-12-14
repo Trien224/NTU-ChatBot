@@ -496,3 +496,457 @@ async def test_cross_check_auto_repair_preserves_original_title_and_filename(
     for c in vector_repo.inserted_batches[0]["chunks"]:
         assert c["metadata"]["title"] == "Đơn xin thực tập gốc"
         assert c["metadata"]["filename"] == "don_thuc_tap.docx"
+
+
+def test_clean_gemini_api_key_and_settings_strip_quotes_and_spaces(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ensure API keys wrapped in quotes/spaces parse cleanly without dropping valid keys."""
+    from app.core.config import Settings
+    from app.core.key_manager import GeminiKeyManager, clean_gemini_api_key, is_valid_gemini_key
+
+    monkeypatch.delenv("GEMINI_API_KEYS", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
+    assert clean_gemini_api_key('  "AIzaSyQuotedDouble123"  ') == "AIzaSyQuotedDouble123"
+    assert clean_gemini_api_key(" 'AIzaSyQuotedSingle456' \n") == "AIzaSyQuotedSingle456"
+    assert clean_gemini_api_key("  \" 'AQ.NestedKey789' \" ") == "AQ.NestedKey789"
+    assert is_valid_gemini_key(" 'AIzaSyValidKey111' ") is True
+    assert is_valid_gemini_key(' "not_a_key" ') is False
+
+    parsed_multi = Settings(_env_file=None, GEMINI_API_KEYS=" 'AIzaSyAlpha111' , \"AIzaSyBeta222\" , '' ")
+    assert parsed_multi.gemini_keys_list == ["AIzaSyAlpha111", "AIzaSyBeta222"]
+
+    parsed_single = Settings(_env_file=None, GEMINI_API_KEY='  "AIzaSySingleAlias999"  ')
+    assert parsed_single.gemini_keys_list == ["AIzaSySingleAlias999"]
+
+    km = GeminiKeyManager(keys=["  'AIzaSyKeyOne'  ", ' "AQ.KeyTwo" ', "bad_key"])
+    assert km.valid_gemini_keys == ["AIzaSyKeyOne", "AQ.KeyTwo"]
+
+    km.reload_keys('  "AIzaSyReload1" , \'AIzaSyReload2\' , "AIzaSyReload1" ')
+    assert km.total_keys == 2
+    assert km.valid_gemini_keys == ["AIzaSyReload1", "AIzaSyReload2"]
+
+
+@pytest.mark.asyncio
+async def test_hitl_intent_bypasses_empty_retrieval_refusal_in_pipeline_and_orchestrator() -> None:
+    """Administrative HITL queries must still reach LLM function calling when vector retrieval returns 0 chunks."""
+    from app.services.agent.orchestrator import AgentOrchestrator
+    from app.services.agent.router import classify_route, is_hitl_intent
+    from app.services.agent.tools import ToolContext as AgentToolContext
+
+    class _RecordingToolLLM:
+        def __init__(self) -> None:
+            self.answer_calls: List[Dict[str, Any]] = []
+            self.stream_calls: List[Dict[str, Any]] = []
+
+        async def generate_answer(
+            self,
+            prompt: str,
+            context: str,
+            history: Optional[List[Any]] = None,
+            tool_context: Optional[Any] = None,
+            **kwargs: Any,
+        ) -> str:
+            self.answer_calls.append(
+                {
+                    "prompt": prompt,
+                    "context": context,
+                    "tool_context": tool_context,
+                    "allowed_tools": kwargs.get("allowed_tools"),
+                    "model_name": kwargs.get("model_name"),
+                }
+            )
+            return "Đã tiếp nhận và gọi gui_yeu_cau_giao_vu để gửi đề nghị phúc khảo."
+
+        async def generate_stream(
+            self,
+            prompt: str,
+            context: str,
+            history: Optional[List[Any]] = None,
+            tool_context: Optional[Any] = None,
+            **kwargs: Any,
+        ) -> AsyncGenerator[str, None]:
+            self.stream_calls.append(
+                {
+                    "prompt": prompt,
+                    "context": context,
+                    "tool_context": tool_context,
+                    "allowed_tools": kwargs.get("allowed_tools"),
+                    "model_name": kwargs.get("model_name"),
+                }
+            )
+            yield "Đã ghi nhận đơn phúc khảo qua Phòng Giáo vụ."
+
+    question = "Em muốn gửi đơn xin phúc khảo bài thi học kỳ này"
+    assert is_hitl_intent(question) is True
+    decision = classify_route(question, has_uploaded_doc=False)
+    assert decision.skip_rag is False
+    assert decision.target_agent == "regulation_agent"
+    assert decision.reason == "hitl_administrative_request"
+
+    chat_repo = _StubChatRepo()
+    vector_repo = _StubVectorRepo()
+    embedding_svc = _StubEmbeddingSvc()
+    llm_svc = _RecordingToolLLM()
+    pipeline = RAGPipeline(
+        chat_repo=chat_repo,  # type: ignore[arg-type]
+        vector_repo=vector_repo,  # type: ignore[arg-type]
+        embedding_svc=embedding_svc,  # type: ignore[arg-type]
+        llm_svc=llm_svc,  # type: ignore[arg-type]
+    )
+
+    resp = await pipeline.query(
+        session_id="s_hitl_pipeline",
+        question=question,
+        student_id="22123456",
+    )
+    assert "gui_yeu_cau_giao_vu" in resp.answer
+    assert "chưa được dạy" not in resp.answer.lower()
+    assert len(llm_svc.answer_calls) == 1
+    assert "gui_yeu_cau_giao_vu" in llm_svc.answer_calls[0]["context"]
+    assert isinstance(llm_svc.answer_calls[0]["tool_context"], (ToolContext, AgentToolContext))
+    assert llm_svc.answer_calls[0]["tool_context"].student_id == "22123456"
+
+    orchestrator = AgentOrchestrator(pipeline=pipeline)
+    orch_resp = await orchestrator.run(
+        session_id="s_hitl_orchestrator",
+        question=question,
+        student_id="22123456",
+    )
+    assert "gui_yeu_cau_giao_vu" in orch_resp.answer
+    assert "chưa được dạy" not in orch_resp.answer.lower()
+    assert len(llm_svc.answer_calls) == 2
+    assert "gui_yeu_cau_giao_vu" in (llm_svc.answer_calls[1]["allowed_tools"] or [])
+
+    stream_chunks = [
+        ev
+        async for ev in orchestrator.run_stream(
+            session_id="s_hitl_stream",
+            question=question,
+            student_id="22123456",
+        )
+    ]
+    joined_stream = "".join(stream_chunks)
+    assert "event: done" in joined_stream
+    assert len(llm_svc.stream_calls) == 1
+    assert "gui_yeu_cau_giao_vu" in (llm_svc.stream_calls[0]["allowed_tools"] or [])
+
+
+@pytest.mark.asyncio
+async def test_word_export_without_active_docs_skips_student_doc_and_passes_through_zero_chunks() -> None:
+    """Word export queries with active_doc_ids=[] must not hijack into 3-pillar student_doc or pull old files."""
+    from app.services.agent.router import classify_route, is_word_export_intent
+    from app.services.rag.rag_pipeline import is_asking_about_uploaded_doc
+
+    class _GuardNoStudentLookupVectorRepo(_StubVectorRepo):
+        async def get_student_uploaded_context(self, **kwargs: Any) -> List[Dict[str, Any]]:
+            raise AssertionError(f"Should not query old student_chunks when active_doc_ids is empty: {kwargs}")
+
+    class _WordToolLLM:
+        def __init__(self) -> None:
+            self.answer_contexts: List[str] = []
+            self.stream_contexts: List[str] = []
+
+        async def generate_answer(
+            self,
+            prompt: str,
+            context: str,
+            history: Optional[List[Any]] = None,
+            tool_context: Optional[Any] = None,
+            **kwargs: Any,
+        ) -> str:
+            _ = prompt, history, tool_context, kwargs
+            self.answer_contexts.append(context)
+            return "Đã tạo phiếu Word mẫu bằng tool xuat_file_word."
+
+        async def generate_stream(
+            self,
+            prompt: str,
+            context: str,
+            history: Optional[List[Any]] = None,
+            tool_context: Optional[Any] = None,
+            **kwargs: Any,
+        ) -> AsyncGenerator[str, None]:
+            _ = prompt, history, tool_context, kwargs
+            self.stream_contexts.append(context)
+            yield "Đã tạo tệp Word theo yêu cầu."
+
+    export_questions = [
+        "Xuất giúp em file word đơn xin phúc khảo",
+        "Tạo file word tóm tắt điều kiện xét học bổng",
+    ]
+    for q in export_questions:
+        assert is_word_export_intent(q) is True
+        assert is_asking_about_uploaded_doc(q, active_doc_ids=[]) is False
+        assert is_asking_about_uploaded_doc(q, active_doc_ids=["doc_active_1"]) is True
+        route = classify_route(q, has_uploaded_doc=False)
+        assert route.route == "regulation_rag"
+        assert route.target_agent == "regulation_agent"
+        assert route.reason == "word_export_request"
+
+    chat_repo = _StubChatRepo()
+    vector_repo = _GuardNoStudentLookupVectorRepo()
+    embedding_svc = _StubEmbeddingSvc()
+    llm_svc = _WordToolLLM()
+    pipeline = RAGPipeline(
+        chat_repo=chat_repo,  # type: ignore[arg-type]
+        vector_repo=vector_repo,  # type: ignore[arg-type]
+        embedding_svc=embedding_svc,  # type: ignore[arg-type]
+        llm_svc=llm_svc,  # type: ignore[arg-type]
+    )
+
+    resp = await pipeline.query(
+        session_id="s_word_export_q",
+        question=export_questions[0],
+        student_id="22123456",
+        active_doc_ids=[],
+    )
+    assert "xuat_file_word" in resp.answer
+    assert "chưa được dạy" not in resp.answer.lower()
+    assert len(llm_svc.answer_contexts) == 1
+    assert "xuat_file_word" in llm_svc.answer_contexts[0]
+    assert "[PHẦN A" not in llm_svc.answer_contexts[0]
+
+    stream_events = [
+        ev
+        async for ev in pipeline.query_stream(
+            session_id="s_word_export_s",
+            question=export_questions[1],
+            student_id="22123456",
+            active_doc_ids=[],
+        )
+    ]
+    stream_text = "".join(
+        json.loads(line[len("data: "):])["token"]
+        for ev in stream_events
+        for line in ev.splitlines()
+        if line.startswith("data: ") and '"token"' in line
+    )
+    assert "Word" in stream_text
+    assert "chưa được dạy" not in stream_text.lower()
+    assert len(llm_svc.stream_contexts) == 1
+    assert "xuat_file_word" in llm_svc.stream_contexts[0]
+
+
+@pytest.mark.asyncio
+async def test_self_declared_student_memory_returns_friendly_acknowledgment_on_zero_chunks() -> None:
+    """Self-declared academic facts with zero RAG hits should return friendly acknowledgment instead of out-of-scope."""
+    from app.services.agent.orchestrator import AgentOrchestrator
+    from app.services.agent.router import classify_route
+
+    class _FailIfLLMCalled:
+        async def generate_answer(self, *args: Any, **kwargs: Any) -> str:
+            raise AssertionError("LLM should not be required for direct student memory acknowledgment")
+
+        async def generate_stream(self, *args: Any, **kwargs: Any) -> AsyncGenerator[str, None]:
+            raise AssertionError("LLM stream should not be required for direct student memory acknowledgment")
+            yield ""
+
+    profile_msg = "Em học K23 CNTT, GPA 1.85, đang nợ 4 tín chỉ"
+    route = classify_route(profile_msg, has_uploaded_doc=False)
+    assert route.skip_rag is False
+
+    chat_repo = _StubChatRepo()
+    vector_repo = _StubVectorRepo()
+    embedding_svc = _StubEmbeddingSvc()
+    llm_svc = _FailIfLLMCalled()
+    pipeline = RAGPipeline(
+        chat_repo=chat_repo,  # type: ignore[arg-type]
+        vector_repo=vector_repo,  # type: ignore[arg-type]
+        embedding_svc=embedding_svc,  # type: ignore[arg-type]
+        llm_svc=llm_svc,  # type: ignore[arg-type]
+    )
+
+    resp = await pipeline.query(
+        session_id="s_mem_logged",
+        question=profile_msg,
+        student_id="22123456",
+    )
+    assert "K23" in resp.answer
+    assert "1.85" in resp.answer
+    assert "4 tín chỉ" in resp.answer
+    assert "đã ghi nhận" in resp.answer.lower()
+    assert "chưa được dạy" not in resp.answer.lower()
+    assert resp.sources == []
+
+    orchestrator = AgentOrchestrator(pipeline=pipeline)
+    guest_resp = await orchestrator.run(
+        session_id="temp_mem_guest",
+        question=profile_msg,
+        student_id=None,
+    )
+    assert "K23" in guest_resp.answer
+    assert "1.85" in guest_resp.answer
+    assert "đăng nhập MSSV" in guest_resp.answer
+    assert "chưa được dạy" not in guest_resp.answer.lower()
+
+    stream_events = [
+        ev
+        async for ev in pipeline.query_stream(
+            session_id="temp_mem_stream",
+            question=profile_msg,
+            student_id=None,
+        )
+    ]
+    stream_text = "".join(
+        json.loads(line[len("data: "):])["token"]
+        for ev in stream_events
+        for line in ev.splitlines()
+        if line.startswith("data: ") and '"token"' in line
+    )
+    assert "K23" in stream_text
+    assert "1.85" in stream_text
+    assert "chưa được dạy" not in stream_text.lower()
+
+
+@pytest.mark.asyncio
+async def test_aq_gemini_key_accepted_by_llm_embedding_ocr_and_voice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """New-format Gemini API keys prefixed with 'AQ.' work across LLM, Embedding, OCR, and Voice services."""
+    from types import SimpleNamespace
+    from google.genai import types
+    from app.core.key_manager import is_valid_gemini_key, key_manager
+    from app.services.llm.llm import GeminiLLM
+    from app.services.ocr_service import OCRService
+    from app.services.rag.embedding import EmbeddingService
+    from app.services.voice_service import VoiceService
+
+    aq_key = "AQ.Ab8RN6L_testKey_1234567890_xyz"
+    assert is_valid_gemini_key(aq_key) is True
+
+    called_keys: List[Optional[str]] = []
+
+    async def _fake_async_generate_content(**kwargs: Any) -> types.GenerateContentResponse:
+        _ = kwargs
+        return types.GenerateContentResponse(
+            candidates=[
+                types.Candidate(
+                    content=types.Content(
+                        role="model",
+                        parts=[types.Part.from_text(text="Phản hồi thành công với AQ key")],
+                    )
+                )
+            ]
+        )
+
+    async def _fake_async_generate_stream(**kwargs: Any) -> AsyncGenerator[types.GenerateContentResponse, None]:
+        _ = kwargs
+
+        async def _gen() -> AsyncGenerator[types.GenerateContentResponse, None]:
+            yield types.GenerateContentResponse(
+                candidates=[
+                    types.Candidate(
+                        content=types.Content(
+                            role="model",
+                            parts=[types.Part.from_text(text="Stream thành công với AQ key")],
+                        )
+                    )
+                ]
+            )
+
+        return _gen()
+
+    async def _fake_embed_content(**kwargs: Any) -> SimpleNamespace:
+        contents = kwargs.get("contents")
+        count = len(contents) if isinstance(contents, list) else 1
+        return SimpleNamespace(
+            embeddings=[SimpleNamespace(values=[0.25] * 768) for _ in range(count)]
+        )
+
+    def _fake_sync_generate_content(**kwargs: Any) -> SimpleNamespace:
+        _ = kwargs
+        return SimpleNamespace(text="Nội dung OCR tiếng Việt từ AQ key")
+
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(
+            models=SimpleNamespace(
+                generate_content=_fake_async_generate_content,
+                generate_content_stream=_fake_async_generate_stream,
+                embed_content=_fake_embed_content,
+            )
+        ),
+        models=SimpleNamespace(generate_content=_fake_sync_generate_content),
+    )
+
+    def _fake_get_client(api_key: Optional[str] = None) -> Any:
+        called_keys.append(api_key)
+        return fake_client
+
+    monkeypatch.setattr(settings, "ENABLE_PROMPT_CACHING", False)
+    monkeypatch.setattr(key_manager, "_keys", [aq_key])
+    monkeypatch.setattr(key_manager, "_index", 0)
+    monkeypatch.setattr(key_manager, "_cooldowns", {})
+    monkeypatch.setattr(key_manager, "get_client", _fake_get_client)
+
+    llm = GeminiLLM(model=settings.LLM_MODEL)
+    answer = await llm.generate_answer(
+        prompt="Điều kiện học bổng?",
+        context="Quy chế học bổng NTU.",
+        max_tool_steps=0,
+    )
+    assert "Phản hồi thành công với AQ key" in answer
+
+    stream_chunks = [
+        tok
+        async for tok in llm.generate_stream(
+            prompt="Điều kiện học bổng?",
+            context="Quy chế học bổng NTU.",
+            max_tool_steps=0,
+        )
+    ]
+    assert "Stream thành công với AQ key" in "".join(stream_chunks)
+
+    emb_svc = EmbeddingService(expected_dim=768)
+    vec = await emb_svc.get_embedding("Học bổng khuyến khích")
+    assert vec == [0.25] * 768
+
+    vecs = await emb_svc.get_embeddings(["Điều 1", "Điều 2"])
+    assert vecs == [[0.25] * 768, [0.25] * 768]
+
+    ocr_text = OCRService()._tier3_gemini_vision(b"fake-jpeg-bytes", label="scan.jpg")
+    assert ocr_text == "Nội dung OCR tiếng Việt từ AQ key"
+
+    voice_text = await VoiceService().transcribe_audio(b"fake-audio-bytes", mime_type="audio/webm")
+    assert voice_text == "Phản hồi thành công với AQ key"
+
+    assert len(called_keys) == 6
+    assert all(k == aq_key for k in called_keys)
+
+
+def test_aq_gemini_key_redacted_by_guardrails_and_logging() -> None:
+    """Both Output Guardrails and Structured Logging redact new-format 'AQ.' Gemini keys."""
+    import copy
+    from app.core.logging import REDACTED_VALUE as LOG_REDACTED
+    from app.core.logging import _sanitize_meta, _sanitize_string
+    from app.services.agent.guardrails import REDACTED_VALUE as GUARD_REDACTED
+    from app.services.agent.guardrails import sanitize_output
+
+    secret_aq_1 = "AQ.Ab8RN6L_secretKey_1234567890_xyz"
+    secret_aq_2 = "AQ.Zz9PQ2M_secondSecret_abcdef987654"
+
+    guard_res = sanitize_output(f"Khóa cấu hình bị lộ là {secret_aq_1} bạn nhé.")
+    assert secret_aq_1 not in guard_res.text
+    assert "AQ." not in guard_res.text
+    assert GUARD_REDACTED in guard_res.text
+    assert guard_res.redacted_count >= 1
+
+    assert _sanitize_string(secret_aq_1) == LOG_REDACTED
+    inline_sanitized = _sanitize_string(f"key={secret_aq_1} leaked in span")
+    assert secret_aq_1 not in inline_sanitized
+    assert LOG_REDACTED in inline_sanitized
+
+    raw_meta: Dict[str, Any] = {
+        "detail": f"Error with key {secret_aq_1}",
+        "nested": {"list_items": ["safe", secret_aq_2]},
+        "tier": "tier3",
+    }
+    snapshot = copy.deepcopy(raw_meta)
+    clean_meta = _sanitize_meta(raw_meta)
+
+    assert raw_meta == snapshot
+    assert secret_aq_1 not in clean_meta["detail"]
+    assert LOG_REDACTED in clean_meta["detail"]
+    assert clean_meta["nested"]["list_items"] == ["safe", LOG_REDACTED]
+    assert clean_meta["tier"] == "tier3"

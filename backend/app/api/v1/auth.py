@@ -1,10 +1,9 @@
 """Admin and Student authentication endpoints using PIN verification and HMAC tokens."""
 from collections import deque
-import os
 import threading
 import time
 from typing import Any, Deque, Dict, Optional, Tuple
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.security import (
@@ -12,11 +11,15 @@ from app.core.security import (
     STUDENT_COOKIE_NAME,
     create_admin_token,
     create_student_token,
+    extract_admin_token,
+    extract_student_token,
     get_client_ip,
     get_current_student,
     require_admin,
     validate_student_id,
     verify_admin_pin,
+    verify_admin_token,
+    verify_student_token,
 )
 from app.db.repositories.chat_repo import chat_repo
 from app.models.chat_model import AdminLoginRequest, StudentAuthLoginRequest
@@ -40,26 +43,11 @@ class SlidingWindowLoginRateLimiter:
         self.window_seconds: int = max(1, int(window_seconds))
         self._lock: threading.Lock = threading.Lock()
         self._attempts: Dict[Tuple[str, str], Deque[float]] = {}
-        self._force_enable_in_tests: bool = False
-
-    def _is_active(self) -> bool:
-        """Disable automatically under pytest unless explicitly enabled for rate-limit tests."""
-        if self._force_enable_in_tests:
-            return True
-        if os.environ.get("PYTEST_CURRENT_TEST"):
-            return False
-        return True
-
-    def enable_for_tests(self, enabled: bool = True) -> None:
-        """Toggle rate limiting explicitly inside isolated pytest runs."""
-        with self._lock:
-            self._force_enable_in_tests = bool(enabled)
 
     def reset(self) -> None:
-        """Clear all recorded failure windows and restore default test bypass state."""
+        """Clear all recorded failure windows cleanly."""
         with self._lock:
             self._attempts.clear()
-            self._force_enable_in_tests = False
 
     def _prune_unlocked(self, key: Tuple[str, str], now: float) -> Deque[float]:
         """Evict timestamps outside the active sliding window (caller holds _lock)."""
@@ -71,8 +59,6 @@ class SlidingWindowLoginRateLimiter:
 
     def check(self, client_ip: str, endpoint: str) -> Optional[int]:
         """Return remaining retry_after seconds if blocked, else None."""
-        if not self._is_active():
-            return None
         key = (client_ip or "unknown", endpoint)
         now = time.monotonic()
         with self._lock:
@@ -84,8 +70,6 @@ class SlidingWindowLoginRateLimiter:
 
     def record_failure(self, client_ip: str, endpoint: str) -> int:
         """Record a failed PIN attempt and return failure count within window."""
-        if not self._is_active():
-            return 0
         key = (client_ip or "unknown", endpoint)
         now = time.monotonic()
         with self._lock:
@@ -168,8 +152,30 @@ async def admin_login(
     "/admin-me",
     summary="Kiểm tra trạng thái phiên đăng nhập Giáo vụ",
 )
-async def admin_me(admin_payload: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+async def admin_me(
+    request: Request,
+    optional: bool = Query(
+        default=False,
+        description="Nếu true, trả 200 authenticated=false thay vì 401 khi chưa đăng nhập",
+    ),
+) -> Dict[str, Any]:
     """Return current authenticated Admin session info."""
+    token = extract_admin_token(request)
+    if not token:
+        if optional:
+            return {"authenticated": False, "role": None, "sub": None}
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Yêu cầu đăng nhập bằng mã PIN Giáo vụ để thực hiện thao tác này.",
+        )
+
+    try:
+        admin_payload = verify_admin_token(token)
+    except HTTPException:
+        if optional:
+            return {"authenticated": False, "role": None, "sub": None}
+        raise
+
     return {
         "authenticated": True,
         "role": admin_payload.get("role", "admin"),
@@ -278,8 +284,30 @@ async def student_auth_login(
     "/student/me",
     summary="Kiểm tra phiên đăng nhập Sinh viên hiện tại",
 )
-async def student_auth_me(student_payload: Dict[str, Any] = Depends(get_current_student)) -> Dict[str, Any]:
+async def student_auth_me(
+    request: Request,
+    optional: bool = Query(
+        default=False,
+        description="Nếu true, trả 200 authenticated=false thay vì 401 khi chưa đăng nhập",
+    ),
+) -> Dict[str, Any]:
     """Return verified student identity derived from HMAC signed token."""
+    raw_token = extract_student_token(request)
+    student_payload = verify_student_token(raw_token) if raw_token else None
+    if student_payload is None:
+        if optional:
+            return {
+                "authenticated": False,
+                "student_id": None,
+                "role": None,
+                "exp": None,
+                "student": None,
+            }
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Yêu cầu đăng nhập sinh viên bằng token hợp lệ.",
+        )
+
     sid = str(student_payload["sub"])
     profile = await chat_repo.get_student(sid)
     return {

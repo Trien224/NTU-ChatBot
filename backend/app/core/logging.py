@@ -62,6 +62,7 @@ _MANAGED_ATTR: str = "_ntu_managed"
 _BEARER_PREFIX_RE: re.Pattern[str] = re.compile(r"^\s*bearer\s+", re.IGNORECASE)
 _BEARER_SUBSTRING_RE: re.Pattern[str] = re.compile(r"Bearer\s+\S+", re.IGNORECASE)
 _AIZA_RE: re.Pattern[str] = re.compile(r"AIza[0-9A-Za-z_-]{15,}")
+_AQ_KEY_RE: re.Pattern[str] = re.compile(r"AQ\.[0-9A-Za-z._-]{16,}")
 
 
 def _is_sensitive_key(key: str) -> bool:
@@ -72,10 +73,11 @@ def _is_sensitive_key(key: str) -> bool:
 
 def _sanitize_string(value: str) -> str:
     """Redact Bearer tokens and Google API keys from a string value."""
-    if _BEARER_PREFIX_RE.match(value) or _AIZA_RE.fullmatch(value):
+    if _BEARER_PREFIX_RE.match(value) or _AIZA_RE.fullmatch(value) or _AQ_KEY_RE.fullmatch(value):
         return REDACTED_VALUE
     sanitized = _BEARER_SUBSTRING_RE.sub(REDACTED_VALUE, value)
-    return _AIZA_RE.sub(REDACTED_VALUE, sanitized)
+    sanitized = _AIZA_RE.sub(REDACTED_VALUE, sanitized)
+    return _AQ_KEY_RE.sub(REDACTED_VALUE, sanitized)
 
 
 def _sanitize_value(value: Any) -> Any:

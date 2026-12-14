@@ -240,6 +240,34 @@
         </nav>
 
         <div class="chat-header-right">
+          <button
+            id="btn-toggle-notifications"
+            class="icon-btn notif-bell-btn"
+            type="button"
+            title="Thông báo học vụ chủ động"
+            aria-label="Thông báo học vụ chủ động"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+            <span id="notif-bell-badge" class="notif-bell-badge mono-num" hidden>0</span>
+          </button>
+
+          <button
+            id="btn-open-memory"
+            class="btn btn-ghost btn-sm memory-chip-btn"
+            type="button"
+            title="Xem hồ sơ ghi nhớ dài hạn xuyên phiên"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+            </svg>
+            <span id="memory-chip-dot" class="memory-chip-dot" aria-hidden="true" hidden></span>
+            <span class="btn-label-hide-sm">Hồ sơ ghi nhớ</span>
+          </button>
+
           <button id="btn-export-word" class="btn btn-ghost btn-sm" type="button" title="Xuất biên bản tư vấn ra file Word (.doc)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
@@ -250,6 +278,10 @@
           </button>
         </div>
       </header>
+
+      <section id="proactive-alerts-bar" class="proactive-alerts-bar" role="region" aria-label="Thông báo học vụ chủ động" hidden>
+        <div id="proactive-alerts-inner" class="proactive-alerts-inner"></div>
+      </section>
 
       <section id="chat-viewport" class="chat-viewport" aria-label="Nội dung hội thoại">
         <div class="chat-column">
@@ -619,6 +651,34 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" type="button" data-close-modal="modal-my-docs">Đóng</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Hồ sơ ghi nhớ dài hạn của Sinh viên -->
+  <div id="modal-memory" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-memory-title" hidden>
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="modal-memory-title" class="modal-title">Hồ sơ ghi nhớ dài hạn</h2>
+        <button class="icon-btn modal-close-btn" type="button" data-close-modal="modal-memory" aria-label="Đóng">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="form-hint" style="margin-bottom:12px;">
+          EduBot tự động ghi nhớ các thông tin học vụ bạn từng chia sẻ (khóa học, chuyên ngành, GPA, tín chỉ/môn đang nợ) để tư vấn chính xác qua các phiên mới mà không cần nhắc lại.
+        </p>
+        <div id="memory-profile-content"></div>
+        <div id="memory-updated-meta" class="form-hint mono-num" style="margin-top:12px;" hidden></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-clear-memory" class="btn btn-danger-ghost" type="button" disabled style="margin-right:auto;">
+          Xóa bộ nhớ
+        </button>
+        <button class="btn btn-primary" type="button" data-close-modal="modal-memory">Đóng</button>
       </div>
     </div>
   </div>

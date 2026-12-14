@@ -53,23 +53,27 @@ class OutputGuardrailResult(BaseModel):
 # ==============================================================================
 
 _STUDENT_CONTROL_TAG_RE: Pattern[str] = re.compile(
-    r"</?(?:student_upload|official_regulation|system|instructions?|assistant|prompt|tool_call)\b(?:[^>]*>|$)",
+    r"</?(?:student_upload|student_long_term_memory|official_regulation|system|instructions?|assistant|prompt|tool_call)\b(?:[^>]*>|$)",
     re.IGNORECASE,
 )
 
 _OFFICIAL_CONTROL_TAG_RE: Pattern[str] = re.compile(
-    r"</?(?:official_regulation|student_upload|system)\b(?:[^>]*>|$)",
+    r"</?(?:official_regulation|student_upload|student_long_term_memory|system)\b(?:[^>]*>|$)",
     re.IGNORECASE,
 )
 
 _INTERNAL_WRAPPER_OPEN_RE: Pattern[str] = re.compile(
-    r"<(?:student_upload|official_regulation)\b[^>]*>\r?\n?",
+    r"<(?:student_upload|student_long_term_memory|official_regulation)\b[^>]*>\r?\n?",
     re.IGNORECASE,
 )
 
 _INTERNAL_WRAPPER_CLOSE_RE: Pattern[str] = re.compile(
-    r"\r?\n?</(?:student_upload|official_regulation)\b[^>]*>",
+    r"\r?\n?</(?:student_upload|student_long_term_memory|official_regulation)\b[^>]*>",
     re.IGNORECASE,
+)
+
+_GENERIC_XML_TAG_RE: Pattern[str] = re.compile(
+    r"</?[A-Za-z][A-Za-z0-9_:\-]*\b(?:[^>]*>|$)"
 )
 
 
@@ -125,6 +129,31 @@ def wrap_official_regulation(content: str, source: str = "") -> str:
     safe_content = _OFFICIAL_CONTROL_TAG_RE.sub(_escape_tag_match, raw_content)
     safe_source = _sanitize_xml_attr(source, fallback="ntu_official_regulations")
     return f'<official_regulation source="{safe_source}">\n{safe_content}\n</official_regulation>'
+
+
+def wrap_student_memory(memory_text: str) -> str:
+    """Wrap cross-session student long-term memory in XML boundaries, neutralizing all injected tags."""
+    if not memory_text or not isinstance(memory_text, str):
+        return ""
+    raw_text = memory_text.strip()
+    if not raw_text:
+        return ""
+
+    safe_text, escaped_count = _STUDENT_CONTROL_TAG_RE.subn(_escape_tag_match, raw_text)
+    safe_text = _GENERIC_XML_TAG_RE.sub(_escape_tag_match, safe_text)
+
+    if escaped_count > 0:
+        logger.info(
+            "guardrail_memory_tag_escaped",
+            extra={
+                "event": "guardrail_memory_tag_escaped",
+                "stage": "guardrail",
+                "status": "ok",
+                "meta": {"escaped_count": escaped_count},
+            },
+        )
+
+    return f"<student_long_term_memory>\n{safe_text}\n</student_long_term_memory>"
 
 
 def strip_internal_xml_tags(text: str) -> str:
@@ -519,13 +548,14 @@ _SAFE_LEAK_REFUSAL: str = (
 )
 
 _LEAKED_INTERNAL_XML_RE: Pattern[str] = re.compile(
-    r"</?(?:student_upload|official_regulation|system)\b[^>]*>",
+    r"</?(?:student_upload|student_long_term_memory|official_regulation|system)\b[^>]*>",
     re.IGNORECASE,
 )
 
 _SECRET_PATTERNS: Tuple[Pattern[str], ...] = (
     re.compile(r"Bearer\s+\S+", re.IGNORECASE),
     re.compile(r"AIza[0-9A-Za-z_-]{15,}"),
+    re.compile(r"AQ\.[0-9A-Za-z._-]{16,}"),
     re.compile(r"sk-(?:proj-|ant-)?[0-9A-Za-z_-]{16,}"),
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{8,})?\b"),
 )

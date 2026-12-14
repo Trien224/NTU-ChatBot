@@ -9,6 +9,7 @@ from app.services.agent.guardrails import (
     sanitize_output,
     strip_internal_xml_tags,
     wrap_official_regulation,
+    wrap_student_memory,
     wrap_student_upload,
 )
 from app.services.agent.injection_classifier import (
@@ -43,6 +44,7 @@ __all__ = [
     "sanitize_output",
     "strip_internal_xml_tags",
     "wrap_official_regulation",
+    "wrap_student_memory",
     "wrap_student_upload",
     "PromptCacheEntry",
     "PromptCacheManager",

@@ -2,6 +2,7 @@ import * as api from "./api.js";
 import { animateCounter, slidePill, staggerReveal, swapTitle } from "./motion.js";
 
 const STORAGE_STUDENT_KEY = "ntu_student_profile";
+const NOTIFICATION_POLL_INTERVAL_MS = 45000;
 
 const SEED_FILENAME_TO_DOC_ID = {
   "quy_che_dao_tao_ntu.txt": "ntu_quy_che_2026",
@@ -172,6 +173,11 @@ const state = {
   pendingPostLoginAction: null,
   confirmResolve: null,
   sourceDataMap: new WeakMap(),
+  studentMemory: null,
+  notifications: [],
+  dismissedAlertIds: new Set(),
+  notificationsCollapsed: false,
+  notifPollTimerId: null,
 };
 
 const dom = {};
@@ -585,7 +591,14 @@ async function handleStudentLoginSubmit(event) {
     state.pendingPostLoginAction = null;
     closeModal("modal-login");
 
-    await loadSidebarSessions();
+    state.dismissedAlertIds.clear();
+    state.notificationsCollapsed = false;
+    await Promise.all([
+      loadSidebarSessions(),
+      refreshStudentMemoryBadge(),
+      loadProactiveNotifications({ silent: true }),
+    ]);
+    startNotificationPolling();
 
     if (pendingAction === "upload") {
       showToast(`Đã đăng nhập ${stu.student_id}. Bạn hãy chọn lại tệp để đính kèm.`, "success");
@@ -594,6 +607,8 @@ async function handleStudentLoginSubmit(event) {
     } else if (pendingAction === "export-json") {
       showToast(`Đã đăng nhập ${stu.student_id}. Đang xuất sao lưu JSON...`, "success");
       await handleExportJson();
+    } else if (pendingAction === "memory") {
+      await openMemoryModal();
     } else {
       showToast(`Xin chào ${stu.full_name || stu.student_id}! Phiên đăng nhập an toàn đã sẵn sàng.`, "success");
     }
@@ -613,6 +628,7 @@ async function handleStudentLoginSubmit(event) {
 }
 
 async function handleStudentLogout() {
+  stopNotificationPolling();
   try {
     await api.studentAuthLogout();
   } catch {
@@ -621,6 +637,11 @@ async function handleStudentLogout() {
   saveStudentLocal(null);
   state.sessions = [];
   state.activeDocs = [];
+  state.studentMemory = null;
+  state.notifications = [];
+  state.dismissedAlertIds.clear();
+  updateMemoryBadgeUI(false);
+  renderProactiveAlerts();
   renderActiveDocsBar();
   startNewSession({ silent: true });
   renderSessionList();
@@ -629,9 +650,14 @@ async function handleStudentLogout() {
 
 function handleStudentAuthExpired(err, fallbackMsg = "") {
   if (err && err.status === 401 && state.student) {
+    stopNotificationPolling();
     api.clearStudentToken();
     saveStudentLocal(null);
     state.sessions = [];
+    state.studentMemory = null;
+    state.notifications = [];
+    updateMemoryBadgeUI(false);
+    renderProactiveAlerts();
     renderSessionList();
     openStudentLoginModal("Phiên đăng nhập sinh viên đã hết hạn. Vui lòng đăng nhập lại bằng MSSV và PIN.");
     return true;
@@ -1554,6 +1580,12 @@ async function handleSendOrStop() {
       if (updatedSession && updatedSession.title) {
         updateSessionTitle(updatedSession.title);
       }
+      setTimeout(() => {
+        if (state.student) {
+          refreshStudentMemoryBadge();
+          loadProactiveNotifications({ silent: true });
+        }
+      }, 350);
     }
   } catch (err) {
     assistantUI.indicator.hidden = true;
@@ -1879,6 +1911,13 @@ async function handleVoiceToggle() {
     return;
   }
 
+  if (!state.student) {
+    openStudentLoginModal(
+      "Vui lòng đăng nhập MSSV để sử dụng tính năng chuyển giọng nói thành văn bản."
+    );
+    return;
+  }
+
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
     showToast("Trình duyệt không hỗ trợ ghi âm microphone.", "warning");
     return;
@@ -1927,7 +1966,9 @@ async function handleVoiceToggle() {
           showToast("Không nhận diện được lời nói trong đoạn ghi âm.", "warning");
         }
       } catch (err) {
-        showToast(err.message || "Lỗi chuyển giọng nói thành văn bản.", "error");
+        if (!handleStudentAuthExpired(err)) {
+          showToast(err.message || "Lỗi chuyển giọng nói thành văn bản.", "error");
+        }
       } finally {
         setUploadingStatus(false, "");
       }
@@ -2183,6 +2224,316 @@ function fillSampleGpaRows() {
 }
 
 /* ==========================================================================
+   Long-Term Memory & Proactive Notifications
+   ========================================================================== */
+
+function updateMemoryBadgeUI(hasMemory) {
+  if (dom.memoryChipDot) {
+    dom.memoryChipDot.hidden = !hasMemory;
+  }
+}
+
+async function refreshStudentMemoryBadge() {
+  if (!state.student) {
+    state.studentMemory = null;
+    updateMemoryBadgeUI(false);
+    return null;
+  }
+  try {
+    const data = await api.getStudentMemory();
+    state.studentMemory = data;
+    updateMemoryBadgeUI(Boolean(data?.has_memory));
+    return data;
+  } catch (err) {
+    if (err?.status === 401) {
+      handleStudentAuthExpired(err);
+    }
+    return null;
+  }
+}
+
+function renderMemoryModalContent(data) {
+  if (!dom.memoryProfileContent) return;
+  const profile = data?.memory_profile || {};
+  const hasMemory = Boolean(data?.has_memory);
+  if (dom.btnClearMemory) {
+    dom.btnClearMemory.disabled = !hasMemory;
+  }
+  if (dom.memoryUpdatedMeta) {
+    if (hasMemory && profile.updated_at) {
+      try {
+        const dt = new Date(profile.updated_at);
+        dom.memoryUpdatedMeta.textContent = `Cập nhật gần nhất: ${dt.toLocaleString("vi-VN")}`;
+        dom.memoryUpdatedMeta.hidden = false;
+      } catch {
+        dom.memoryUpdatedMeta.hidden = true;
+      }
+    } else {
+      dom.memoryUpdatedMeta.hidden = true;
+    }
+  }
+
+  if (!hasMemory) {
+    dom.memoryProfileContent.innerHTML = `
+      <div class="memory-empty-state">
+        Chưa có thông tin học vụ nào được ghi nhớ. Khi bạn chia sẻ khóa học, chuyên ngành, GPA hoặc môn đang nợ khi trò chuyện, EduBot sẽ tự động lưu vào đây.
+      </div>
+    `;
+    return;
+  }
+
+  const cards = [];
+  if (profile.cohort) {
+    cards.push(`
+      <div class="memory-field-card">
+        <div class="memory-field-label">Khóa học</div>
+        <div class="memory-field-value mono-num">${escapeHtml(profile.cohort)}</div>
+      </div>
+    `);
+  }
+  if (profile.major) {
+    cards.push(`
+      <div class="memory-field-card">
+        <div class="memory-field-label">Chuyên ngành / Khoa</div>
+        <div class="memory-field-value">${escapeHtml(profile.major)}</div>
+      </div>
+    `);
+  }
+  if (profile.current_gpa !== null && profile.current_gpa !== undefined) {
+    cards.push(`
+      <div class="memory-field-card">
+        <div class="memory-field-label">GPA hiện tại (thang 4.0)</div>
+        <div class="memory-field-value mono-num">${Number(profile.current_gpa).toFixed(2)}</div>
+      </div>
+    `);
+  }
+  if (profile.owed_credits !== null && profile.owed_credits !== undefined) {
+    cards.push(`
+      <div class="memory-field-card">
+        <div class="memory-field-label">Tín chỉ đang nợ</div>
+        <div class="memory-field-value mono-num">${Number(profile.owed_credits)} TC</div>
+      </div>
+    `);
+  }
+  if (Array.isArray(profile.owed_courses) && profile.owed_courses.length > 0) {
+    cards.push(`
+      <div class="memory-field-card is-full">
+        <div class="memory-field-label">Môn đang nợ / học lại</div>
+        <div class="memory-field-value">${escapeHtml(profile.owed_courses.join(", "))}</div>
+      </div>
+    `);
+  }
+  if (Array.isArray(profile.academic_notes) && profile.academic_notes.length > 0) {
+    cards.push(`
+      <div class="memory-field-card is-full">
+        <div class="memory-field-label">Ghi chú học vụ</div>
+        <div class="memory-field-value">${escapeHtml(profile.academic_notes.join("; "))}</div>
+      </div>
+    `);
+  }
+
+  dom.memoryProfileContent.innerHTML = `<div class="memory-profile-grid">${cards.join("")}</div>`;
+}
+
+async function openMemoryModal() {
+  if (!state.student) {
+    openStudentLoginModal(
+      "Vui lòng đăng nhập MSSV để xem và quản lý hồ sơ ghi nhớ dài hạn của bạn.",
+      "memory"
+    );
+    return;
+  }
+
+  if (dom.memoryProfileContent) {
+    dom.memoryProfileContent.innerHTML = `<div class="skeleton-line" style="width:100%; height:44px;"></div>`;
+  }
+  if (dom.btnClearMemory) dom.btnClearMemory.disabled = true;
+  if (dom.memoryUpdatedMeta) dom.memoryUpdatedMeta.hidden = true;
+  openModal("modal-memory");
+
+  try {
+    const data = await api.getStudentMemory();
+    state.studentMemory = data;
+    updateMemoryBadgeUI(Boolean(data?.has_memory));
+    renderMemoryModalContent(data);
+  } catch (err) {
+    if (handleStudentAuthExpired(err)) {
+      closeModal("modal-memory");
+      return;
+    }
+    if (dom.memoryProfileContent) {
+      dom.memoryProfileContent.innerHTML = `<div class="inline-notice is-error">${escapeHtml(err?.message || "Không tải được hồ sơ ghi nhớ.")}</div>`;
+    }
+  }
+}
+
+async function handleClearMemory() {
+  if (!state.student) return;
+  const ok = await askConfirm({
+    title: "Xóa hồ sơ ghi nhớ dài hạn?",
+    message: "EduBot sẽ quên các thông tin khóa học, chuyên ngành, GPA và môn nợ đã tự động lưu trước đó.",
+    confirmLabel: "Xóa bộ nhớ",
+    danger: true,
+  });
+  if (!ok) return;
+
+  if (dom.btnClearMemory) dom.btnClearMemory.disabled = true;
+  try {
+    await api.clearStudentMemory();
+    const emptyData = {
+      student_id: state.student.student_id,
+      memory_profile: {},
+      serialized_context: "",
+      has_memory: false,
+    };
+    state.studentMemory = emptyData;
+    updateMemoryBadgeUI(false);
+    renderMemoryModalContent(emptyData);
+    await loadProactiveNotifications({ silent: true });
+    showToast("Đã xóa hồ sơ ghi nhớ dài hạn.", "success");
+  } catch (err) {
+    if (!handleStudentAuthExpired(err)) {
+      showToast(err?.message || "Không thể xóa hồ sơ ghi nhớ.", "error");
+    }
+  }
+}
+
+function renderProactiveAlerts() {
+  if (!dom.proactiveAlertsBar || !dom.proactiveAlertsInner) return;
+
+  if (!state.student) {
+    if (dom.btnToggleNotifications) dom.btnToggleNotifications.hidden = true;
+    if (dom.notifBellBadge) dom.notifBellBadge.hidden = true;
+    dom.proactiveAlertsInner.innerHTML = "";
+    dom.proactiveAlertsBar.hidden = true;
+    return;
+  }
+
+  const visibleAlerts = (state.notifications || []).filter(
+    (item) => item && (item.ackable || !state.dismissedAlertIds.has(item.id))
+  );
+  const totalCount = visibleAlerts.length;
+
+  if (dom.btnToggleNotifications) {
+    dom.btnToggleNotifications.hidden = false;
+  }
+  if (dom.notifBellBadge) {
+    dom.notifBellBadge.textContent = String(totalCount);
+    dom.notifBellBadge.hidden = totalCount <= 0;
+  }
+
+  if (!totalCount || state.notificationsCollapsed) {
+    dom.proactiveAlertsInner.innerHTML = "";
+    dom.proactiveAlertsBar.hidden = true;
+    return;
+  }
+
+  dom.proactiveAlertsInner.innerHTML = visibleAlerts
+    .map((alert) => {
+      const sevClass =
+        alert.severity === "success"
+          ? "is-success"
+          : alert.severity === "error"
+            ? "is-error"
+            : alert.severity === "warning"
+              ? "is-warning"
+              : "is-info";
+      const actionBtnHtml = alert.ackable && alert.request_id
+        ? `<button type="button" class="btn btn-sm btn-secondary" data-ack-request-id="${escapeHtml(alert.request_id)}">Đã xem</button>`
+        : `<button type="button" class="btn btn-sm btn-ghost" data-dismiss-alert-id="${escapeHtml(alert.id)}" aria-label="Ẩn thông báo">Ẩn</button>`;
+
+      return `
+        <div class="proactive-alert-item ${sevClass}" role="status">
+          <div class="proactive-alert-body">
+            <div class="proactive-alert-title">${escapeHtml(alert.title)}</div>
+            <div class="proactive-alert-msg">${escapeHtml(alert.message)}</div>
+          </div>
+          <div class="proactive-alert-actions">
+            ${actionBtnHtml}
+          </div>
+        </div>
+      `;
+    })
+    .join("");
+
+  dom.proactiveAlertsBar.hidden = false;
+}
+
+async function loadProactiveNotifications({ silent = true } = {}) {
+  if (!state.student) {
+    state.notifications = [];
+    renderProactiveAlerts();
+    return;
+  }
+  try {
+    const data = await api.getProactiveNotifications();
+    state.notifications = Array.isArray(data?.alerts) ? data.alerts : [];
+    renderProactiveAlerts();
+  } catch (err) {
+    if (err?.status === 401) {
+      handleStudentAuthExpired(err);
+      return;
+    }
+    if (!silent) {
+      showToast(err?.message || "Không tải được thông báo học vụ.", "error");
+    }
+  }
+}
+
+async function handleProactiveAlertClick(event) {
+  const ackBtn = event.target.closest("[data-ack-request-id]");
+  if (ackBtn) {
+    const reqId = ackBtn.dataset.ackRequestId;
+    if (!reqId) return;
+    ackBtn.disabled = true;
+    try {
+      await api.ackNotifications([reqId]);
+      state.notifications = state.notifications.filter((a) => a.request_id !== reqId);
+      renderProactiveAlerts();
+      showToast("Đã xác nhận xem thông báo duyệt đơn.", "success");
+    } catch (err) {
+      ackBtn.disabled = false;
+      if (!handleStudentAuthExpired(err)) {
+        showToast(err?.message || "Không thể xác nhận thông báo.", "error");
+      }
+    }
+    return;
+  }
+
+  const dismissBtn = event.target.closest("[data-dismiss-alert-id]");
+  if (dismissBtn) {
+    const alertId = dismissBtn.dataset.dismissAlertId;
+    if (alertId) {
+      state.dismissedAlertIds.add(alertId);
+      renderProactiveAlerts();
+    }
+  }
+}
+
+function stopNotificationPolling() {
+  if (state.notifPollTimerId) {
+    clearInterval(state.notifPollTimerId);
+    state.notifPollTimerId = null;
+  }
+}
+
+function startNotificationPolling() {
+  stopNotificationPolling();
+  if (!state.student || document.visibilityState !== "visible") {
+    return;
+  }
+  state.notifPollTimerId = setInterval(() => {
+    if (!state.student || document.visibilityState !== "visible") {
+      if (document.visibilityState !== "visible") {
+        stopNotificationPolling();
+      }
+      return;
+    }
+    loadProactiveNotifications({ silent: true });
+  }, NOTIFICATION_POLL_INTERVAL_MS);
+}
+
+/* ==========================================================================
    DOM Binding & Initialization
    ========================================================================== */
 
@@ -2214,7 +2565,13 @@ function cacheDomElements() {
   dom.chatSessionTitle = document.getElementById("chat-session-title");
   dom.modeTabs = document.getElementById("mode-tabs");
   dom.modeTabPill = document.getElementById("mode-tab-pill");
+  dom.btnToggleNotifications = document.getElementById("btn-toggle-notifications");
+  dom.notifBellBadge = document.getElementById("notif-bell-badge");
+  dom.btnOpenMemory = document.getElementById("btn-open-memory");
+  dom.memoryChipDot = document.getElementById("memory-chip-dot");
   dom.btnExportWord = document.getElementById("btn-export-word");
+  dom.proactiveAlertsBar = document.getElementById("proactive-alerts-bar");
+  dom.proactiveAlertsInner = document.getElementById("proactive-alerts-inner");
 
   dom.chatViewport = document.getElementById("chat-viewport");
   dom.emptyState = document.getElementById("empty-state");
@@ -2273,6 +2630,10 @@ function cacheDomElements() {
 
   dom.myDocsList = document.getElementById("my-docs-list");
 
+  dom.memoryProfileContent = document.getElementById("memory-profile-content");
+  dom.memoryUpdatedMeta = document.getElementById("memory-updated-meta");
+  dom.btnClearMemory = document.getElementById("btn-clear-memory");
+
   dom.confirmTitle = document.getElementById("confirm-title");
   dom.confirmMessage = document.getElementById("confirm-message");
   dom.btnConfirmOk = document.getElementById("btn-confirm-ok");
@@ -2307,6 +2668,31 @@ function bindEvents() {
   });
 
   dom.btnExportWord.addEventListener("click", handleExportWord);
+  dom.btnOpenMemory?.addEventListener("click", openMemoryModal);
+  dom.btnClearMemory?.addEventListener("click", handleClearMemory);
+  dom.btnToggleNotifications?.addEventListener("click", () => {
+    state.notificationsCollapsed = !state.notificationsCollapsed;
+    if (!state.notificationsCollapsed) {
+      state.dismissedAlertIds.clear();
+      loadProactiveNotifications({ silent: false });
+    } else {
+      renderProactiveAlerts();
+    }
+  });
+  dom.proactiveAlertsInner?.addEventListener("click", handleProactiveAlertClick);
+
+  document.addEventListener("visibilitychange", () => {
+    if (!state.student) {
+      stopNotificationPolling();
+      return;
+    }
+    if (document.visibilityState === "visible") {
+      loadProactiveNotifications({ silent: true });
+      startNotificationPolling();
+    } else {
+      stopNotificationPolling();
+    }
+  });
   dom.btnOpenGpa.addEventListener("click", openGpaModal);
   dom.btnOpenMyDocs.addEventListener("click", openMyDocsModal);
   dom.btnExportJson.addEventListener("click", handleExportJson);
@@ -2448,7 +2834,7 @@ async function init() {
   }
 
   try {
-    const me = await api.studentAuthMe();
+    const me = await api.studentAuthMe({ optional: true });
     if (me && me.authenticated && me.student_id) {
       const stu = me.student || { student_id: me.student_id };
       saveStudentLocal({
@@ -2457,14 +2843,23 @@ async function init() {
         faculty: stu.faculty || "Công nghệ Thông tin",
       });
       state.sessionId = createSessionId(true);
-      await loadSidebarSessions();
+      await Promise.all([
+        loadSidebarSessions(),
+        refreshStudentMemoryBadge(),
+        loadProactiveNotifications({ silent: true }),
+      ]);
+      startNotificationPolling();
     } else {
       api.clearStudentToken();
       saveStudentLocal(null);
+      updateMemoryBadgeUI(false);
+      renderProactiveAlerts();
     }
   } catch {
     api.clearStudentToken();
     saveStudentLocal(null);
+    updateMemoryBadgeUI(false);
+    renderProactiveAlerts();
   }
 }
 

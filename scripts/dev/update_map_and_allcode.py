@@ -46,23 +46,36 @@ def is_sensitive_env_file(filename: str) -> bool:
         return True
     return lower.startswith(".env.") and lower != ".env.example"
 
-BINARY_EXTENSIONS = (
-    ".pyc",
-    ".pyo",
-    ".log",
-    ".png",
-    ".jpg",
-    ".jpeg",
-    ".webp",
-    ".gif",
-    ".ico",
-    ".docx",
-    ".pdf",
-    ".bin",
-    ".zip",
-    ".tar",
-    ".gz",
-)
+ALLOWED_EXTENSIONS = {
+    ".py",
+    ".html",
+    ".css",
+    ".js",
+    ".json",
+    ".md",
+    ".txt",
+    ".puml",
+    ".bat",
+    ".ini",
+    ".example",
+    ".svg",
+    ".yml",
+    ".yaml",
+    ".gitignore",
+}
+
+ALLOWED_EXACT_FILENAMES = {
+    ".gitignore",
+    ".gitkeep",
+}
+
+
+def is_allowed_source_file(filename: str) -> bool:
+    """Return True only for allowlisted source, config, and documentation files."""
+    if filename in ALLOWED_EXACT_FILENAMES:
+        return True
+    suffix = Path(filename).suffix.lower()
+    return bool(suffix and suffix in ALLOWED_EXTENSIONS)
 
 
 def collect_project_files():
@@ -100,7 +113,7 @@ def collect_project_files():
             continue
 
         for f in sorted(files):
-            if f in IGNORED_FILES or is_sensitive_env_file(f) or f.endswith(BINARY_EXTENSIONS):
+            if f in IGNORED_FILES or is_sensitive_env_file(f) or not is_allowed_source_file(f):
                 continue
             rel_path = (f"{rel_dir}/{f}" if rel_dir else f).replace(os.sep, "/")
             file_list.append(rel_path)

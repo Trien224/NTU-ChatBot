@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Reques
 from fastapi.responses import FileResponse
 from PIL import Image, ImageOps
 from app.core.config import settings
-from app.core.security import is_admin_request, require_admin, resolve_student_or_admin
+from app.core.security import is_admin_request, require_admin, resolve_student_or_admin, safe_error_detail
 from app.db.repositories.vector_repo import vector_repo
 from app.models.doc_model import UploadResponse
 from app.services.agent.prompt_cache import prompt_cache_manager
@@ -558,10 +558,10 @@ async def upload_document(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Failed to process document upload: %s", exc, exc_info=True)
+        logger.exception("Failed to process document upload")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Quá trình xử lý tài liệu thất bại: {str(exc)}",
+            detail=safe_error_detail("Quá trình xử lý tài liệu thất bại.", exc),
         ) from exc
     finally:
         # Step 6: Clean up temporary file from disk
@@ -711,10 +711,10 @@ async def scan_camera_document(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Failed to process camera scan: %s", exc, exc_info=True)
+        logger.exception("Failed to process camera scan")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Quá trình quét và xử lý ảnh chụp thất bại: {str(exc)}",
+            detail=safe_error_detail("Quá trình quét và xử lý ảnh chụp thất bại.", exc),
         ) from exc
     finally:
         if temp_path and temp_path.exists():
@@ -773,10 +773,10 @@ async def list_documents(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error listing documents: %s", exc, exc_info=True)
+        logger.exception("Error listing documents")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi truy vấn danh sách tài liệu: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi truy vấn danh sách tài liệu.", exc),
         ) from exc
 
 
@@ -811,10 +811,10 @@ async def list_student_documents(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error listing student documents: %s", exc, exc_info=True)
+        logger.exception("Error listing student documents")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi truy vấn danh sách tài liệu sinh viên: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi truy vấn danh sách tài liệu sinh viên.", exc),
         ) from exc
 
 
@@ -970,10 +970,10 @@ async def get_document_detail(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error fetching document detail for %s: %s", doc_id, exc, exc_info=True)
+        logger.exception("Error fetching document detail for %s", doc_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi lấy chi tiết tài liệu: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi lấy chi tiết tài liệu.", exc),
         ) from exc
 
 
@@ -1150,10 +1150,10 @@ async def update_document_title(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error updating document title for %s: %s", doc_id, exc, exc_info=True)
+        logger.exception("Error updating document title for %s", doc_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi cập nhật tiêu đề tài liệu: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi cập nhật tiêu đề tài liệu.", exc),
         ) from exc
 
 
@@ -1228,10 +1228,10 @@ async def restore_seed_endpoint(_: Dict[str, Any] = Depends(require_admin)) -> D
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error restoring seed documents: %s", exc, exc_info=True)
+        logger.exception("Error restoring seed documents")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi khôi phục quy chế gốc NTU: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi khôi phục quy chế gốc NTU.", exc),
         ) from exc
 
 
@@ -1306,8 +1306,8 @@ async def delete_document(
     except HTTPException:
         raise
     except Exception as exc:
-        logger.error("Error deleting document %s: %s", doc_id, exc, exc_info=True)
+        logger.exception("Error deleting document %s", doc_id)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Lỗi khi xóa tài liệu: {str(exc)}",
+            detail=safe_error_detail("Lỗi khi xóa tài liệu.", exc),
         ) from exc

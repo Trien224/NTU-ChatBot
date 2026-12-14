@@ -16,11 +16,23 @@ from app.services.agent.guardrails import (
     parse_and_validate_structured_output,
     sanitize_output,
     wrap_official_regulation,
+    wrap_student_memory,
     wrap_student_upload,
+)
+from app.services.agent.memory import (
+    extract_student_memory_updates,
+    has_meaningful_memory,
+    serialize_memory_profile,
 )
 from app.services.llm.llm import GeminiLLM, detect_pronoun_pair, llm_service
 from app.services.rag.reranker import rerank_chunks
-from app.services.agent.router import classify_route
+from app.services.agent.router import (
+    _UPLOADED_DOC_EXPLICIT_RE,
+    classify_route,
+    is_hitl_intent,
+    is_word_export_intent,
+    requires_tool_passthrough,
+)
 from app.services.agent.tools import ToolContext
 from app.services.ocr_service import ocr_service
 from app.utils.text_splitter import RegExTextSplitter
@@ -358,13 +370,14 @@ _DOC_INQUIRY_PHRASES = [
     "tài liệu trên", "tài liệu này", "tài liệu vừa", "trong tài liệu", "tài liệu đó",
     "ảnh trên", "ảnh này", "bức ảnh", "hình trên", "hình này", "bức hình",
     "file trên", "file này", "tệp trên", "tệp này", "bản scan",
-    "file word", "tệp word", "tài liệu word", "file docx", "tệp docx", "file doc",
+    "file word này", "file word trên", "tệp word này", "tệp word trên",
+    "tài liệu word này", "tài liệu word trên", "file docx này", "file docx trên",
+    "tệp docx này", "file doc này",
     "vừa up", "vừa tải", "vừa gửi", "vừa nạp", "vừa chụp", "vừa scan",
-    "tóm tắt", "phân tích", "nội dung chính", "trong đó có gì", "có những gì",
-    "đọc giúp", "dịch giúp", "giải thích tài liệu", "so sánh", "phù hợp với",
-    "đúng quy định", "đúng nội quy", "đủ điều kiện", "so sánh với",
-    "đối chiếu", "kiểm tra giúp", "bảng điểm này", "đơn này", "báo cáo này",
-    "kế hoạch thực tập", "đề cương đồ án", "bảng biểu",
+    "tóm tắt tài liệu", "phân tích tài liệu", "nội dung chính", "trong đó có gì", "có những gì",
+    "đọc giúp tài liệu", "dịch giúp tài liệu", "giải thích tài liệu", "so sánh với tài liệu",
+    "đối chiếu tài liệu", "bảng điểm này", "đơn này", "báo cáo này",
+    "kế hoạch thực tập", "đề cương đồ án",
 ]
 
 # Academic keywords extracted from student document chunks (for query expansion)
@@ -390,14 +403,17 @@ def is_asking_about_uploaded_doc(
     """
     q_lower = question.lower().strip()
 
-    # Trigger 1: Explicit document/comparison/summary phrases
-    if any(phrase in q_lower for phrase in _DOC_INQUIRY_PHRASES):
-        return True
-
-    # Trigger 2: Has active_doc_ids in the session
+    # Trigger 1: Has active_doc_ids attached in the session
     has_active_docs = bool(active_doc_ids and len(active_doc_ids) > 0)
     if has_active_docs:
-        # If user has an attached document, treat as asking about uploaded doc
+        return True
+
+    # Trigger 2: Word export requests without uploaded document references must NOT auto-load old student_chunks
+    if is_word_export_intent(q_lower) and not _UPLOADED_DOC_EXPLICIT_RE.search(q_lower):
+        return False
+
+    # Trigger 3: Explicit uploaded-document / comparison phrases
+    if any(phrase in q_lower for phrase in _DOC_INQUIRY_PHRASES):
         return True
 
     return False
@@ -467,6 +483,121 @@ class RAGPipeline:
         self.vector_repo = vector_repo or default_vector_repo
         self.embedding_svc = embedding_svc or embedding_service
         self.llm_svc = llm_svc or llm_service
+
+    async def _load_student_memory_context(self, student_id: Optional[str]) -> str:
+        """Fail-open loader wrapping cross-session student memory_profile in XML boundary tags."""
+        clean_sid = student_id.strip() if isinstance(student_id, str) and student_id.strip() else None
+        if not clean_sid or clean_sid.startswith(("temp_", "GUEST_")):
+            return ""
+        try:
+            profile: Optional[Dict[str, Any]] = None
+            get_mem = getattr(self.chat_repo, "get_student_memory", None)
+            if callable(get_mem):
+                profile = await get_mem(clean_sid)
+            else:
+                get_stu = getattr(self.chat_repo, "get_student", None)
+                if callable(get_stu):
+                    student_doc = await get_stu(clean_sid)
+                    if isinstance(student_doc, dict):
+                        profile = student_doc.get("memory_profile")
+
+            if not isinstance(profile, dict) or not profile:
+                return ""
+            serialized = serialize_memory_profile(profile)
+            return wrap_student_memory(serialized)
+        except Exception as exc:
+            logger.debug("Fail-open student memory context load skipped for %s: %s", clean_sid, exc)
+            return ""
+
+    async def _inject_student_memory(self, context_str: str, student_id: Optional[str]) -> str:
+        """Prepend wrapped cross-session student memory when retrieval context is non-empty."""
+        if not context_str or not context_str.strip():
+            return context_str
+        if "<student_long_term_memory>" in context_str:
+            return context_str
+        memory_block = await self._load_student_memory_context(student_id)
+        if not memory_block:
+            return context_str
+        return f"{memory_block}\n\n{context_str}"
+
+    @staticmethod
+    def _build_memory_acknowledgment_reply(
+        question: str,
+        extracted: Dict[str, Any],
+        *,
+        is_logged_in: bool,
+    ) -> str:
+        """Build a warm Vietnamese confirmation reply when a student shares academic profile info."""
+        bot, user = detect_pronoun_pair(question)
+        items: List[str] = []
+        if extracted.get("cohort"):
+            items.append(f"- **Khóa:** {extracted['cohort']}")
+        if extracted.get("major"):
+            items.append(f"- **Ngành / Khoa:** {extracted['major']}")
+        if extracted.get("current_gpa") is not None:
+            items.append(f"- **GPA hiện tại:** {float(extracted['current_gpa']):.2f}/4.0")
+        if extracted.get("owed_credits") is not None:
+            items.append(f"- **Số tín chỉ đang nợ:** {int(extracted['owed_credits'])} tín chỉ")
+        owed_courses = extracted.get("owed_courses") or []
+        if isinstance(owed_courses, list) and owed_courses:
+            items.append(f"- **Học phần đang nợ / học lại:** {', '.join(str(c) for c in owed_courses)}")
+        notes = extracted.get("academic_notes") or []
+        if isinstance(notes, list) and notes:
+            items.append(f"- **Ghi chú học vụ:** {'; '.join(str(n) for n in notes)}")
+
+        bullets = "\n".join(items)
+        status_line = (
+            f"{bot.capitalize()} đã ghi nhận thông tin hồ sơ học vụ của {user} để dùng cho các lượt tư vấn tiếp theo:"
+            if is_logged_in
+            else f"{bot.capitalize()} đã ghi nhận thông tin học tập hiện tại của {user} trong cuộc trò chuyện này (đăng nhập MSSV nếu {user} muốn lưu lâu dài xuyên phiên):"
+        )
+        return (
+            f"{status_line}\n\n{bullets}\n\n"
+            f"Từ các thông số này, {user} muốn {bot} hỗ trợ bước nào tiếp theo?\n"
+            f"1. **Kiểm tra điều kiện ĐATN & tốt nghiệp** hoặc **ngưỡng cảnh báo học vụ** theo GPA hiện tại.\n"
+            f"2. **Tính GPA mục tiêu / xét học bổng KKHT** bằng thang điểm quy chuẩn NTU.\n"
+            f"3. **Tra quy chế học lại, bảo lưu** hoặc **lập đơn chuyển Phòng Giáo vụ** nếu cần hỗ trợ thủ tục."
+        )
+
+    @staticmethod
+    def _build_tool_passthrough_context(question: str) -> str:
+        """Build concise tool-routing context so HITL/Word export intents bypass zero-chunk refusal."""
+        hints: List[str] = []
+        if is_hitl_intent(question):
+            hints.append(
+                "Yêu cầu này liên quan đến thủ tục hành chính học vụ / gửi đề nghị tới Phòng Giáo vụ (HITL). "
+                "Nếu thông tin đã rõ ràng và sinh viên đã đăng nhập, hãy gọi tool `gui_yeu_cau_giao_vu` để ghi nhận yêu cầu ở trạng thái `pending_approval`. "
+                "Nếu sinh viên chưa đăng nhập hoặc thiếu chi tiết cần thiết (mã học phần, học kỳ, lý do cụ thể), hãy hướng dẫn thân thiện hoặc liệt kê thông tin cần bổ sung kèm liên hệ Phòng Đào tạo / Giáo vụ NTU (hotline 0981.924.302 - 024.3312.0468)."
+            )
+        if is_word_export_intent(question):
+            hints.append(
+                "Yêu cầu này đề nghị xuất báo cáo / phiếu ra tệp Word (.docx). "
+                "Nếu cần trích dẫn căn cứ quy chế trước khi tạo file, hãy gọi `tra_quy_che`; sau đó gọi `xuat_file_word` với tiêu đề và nội dung Markdown rõ ràng."
+            )
+        return "\n".join(hints)
+
+    async def _resolve_empty_retrieval_action(
+        self,
+        question: str,
+        current_student_id: Optional[str],
+        is_temporary: bool,
+    ) -> tuple[str, str]:
+        """Decide whether empty vector retrieval should passthrough to LLM tools, acknowledge memory, or decline."""
+        if requires_tool_passthrough(question):
+            tool_context = self._build_tool_passthrough_context(question)
+            enriched = await self._inject_student_memory(tool_context, current_student_id)
+            return ("passthrough", enriched)
+
+        extracted = extract_student_memory_updates(question)
+        if has_meaningful_memory(extracted):
+            reply = self._build_memory_acknowledgment_reply(
+                question,
+                extracted,
+                is_logged_in=bool(current_student_id and not is_temporary),
+            )
+            return ("memory_ack", sanitize_output(reply).text)
+
+        return ("out_of_scope", sanitize_output(get_out_of_scope_reply(question)).text)
 
     async def _resolve_whoami(
         self, question: str, student_id: Optional[str], session_id: Optional[str] = None
@@ -987,6 +1118,7 @@ class RAGPipeline:
                 active_doc_ids=clean_active_doc_ids,
                 top_k=top_k,
             )
+            context_str = await self._inject_student_memory(context_str, current_student_id)
             return history, context_str, sources
 
         if not is_temporary:
@@ -1004,6 +1136,8 @@ class RAGPipeline:
             precomputed_vector=precomputed_vector,
             search_mode=search_mode,
         )
+        if sources and context_str.strip():
+            context_str = await self._inject_student_memory(context_str, current_student_id)
         return history, context_str, sources
 
     @staticmethod
@@ -1126,30 +1260,40 @@ class RAGPipeline:
                 search_mode=search_mode,
             )
 
-        # Intercept out-of-scope queries (no valid sources or context found) — SKIP when 3-pillar mode is active
+        # Intercept out-of-scope queries — passthrough HITL/Word intents and acknowledge self-declared memory
         is_three_pillar = "[PHẦN A" in context_str
         if not is_three_pillar and (not sources or not context_str.strip()):
-            answer = sanitize_output(get_out_of_scope_reply(question)).text
-            if not is_temporary:
-                await self.chat_repo.save_message(
-                    session_id=session_id,
-                    role="user",
-                    content=question,
-                    student_id=current_student_id,
-                )
-                await self.chat_repo.save_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=answer,
-                    sources=[],
-                    student_id=current_student_id,
-                )
-            return ChatResponse(
-                session_id=session_id,
-                answer=answer,
-                sources=[],
-                do_tin_cay=1.0,
+            action, payload_text = await self._resolve_empty_retrieval_action(
+                question=question,
+                current_student_id=current_student_id,
+                is_temporary=is_temporary,
             )
+            if action == "passthrough":
+                sources = []
+                context_str = payload_text
+            else:
+                if not is_temporary:
+                    await self.chat_repo.save_message(
+                        session_id=session_id,
+                        role="user",
+                        content=question,
+                        student_id=current_student_id,
+                    )
+                    await self.chat_repo.save_message(
+                        session_id=session_id,
+                        role="assistant",
+                        content=payload_text,
+                        sources=[],
+                        student_id=current_student_id,
+                    )
+                return ChatResponse(
+                    session_id=session_id,
+                    answer=payload_text,
+                    sources=[],
+                    do_tin_cay=1.0,
+                )
+
+        context_str = await self._inject_student_memory(context_str, current_student_id)
 
         # Generate grounded response
         tool_ctx = ToolContext(
@@ -1321,28 +1465,37 @@ class RAGPipeline:
                     search_mode=search_mode,
                 )
 
-            # Intercept out-of-scope queries — SKIP this check when 3-pillar mode is active
-            # because Part A (student doc) and Part C (GPA config) always provide non-empty context
+            # Intercept out-of-scope queries — SKIP when 3-pillar mode is active, HITL/Word passthrough, or memory declaration
             is_three_pillar = "[PHẦN A" in context_str
             if not is_three_pillar and (not sources or not context_str.strip()):
-                yield f"event: sources\ndata: []\n\n"
-                answer = sanitize_output(get_out_of_scope_reply(question)).text
-                words = answer.split(" ")
-                for i, word in enumerate(words):
-                    chunk = word if i == len(words) - 1 else word + " "
-                    payload = json.dumps({"token": chunk}, ensure_ascii=False)
-                    yield f"event: message\ndata: {payload}\n\n"
-                    await asyncio.sleep(0.003)
+                action, payload_text = await self._resolve_empty_retrieval_action(
+                    question=question,
+                    current_student_id=current_student_id,
+                    is_temporary=is_temporary,
+                )
+                if action == "passthrough":
+                    sources = []
+                    context_str = payload_text
+                else:
+                    yield f"event: sources\ndata: []\n\n"
+                    words = payload_text.split(" ")
+                    for i, word in enumerate(words):
+                        chunk = word if i == len(words) - 1 else word + " "
+                        payload = json.dumps({"token": chunk}, ensure_ascii=False)
+                        yield f"event: message\ndata: {payload}\n\n"
+                        await asyncio.sleep(0.003)
 
-                if not is_temporary:
-                    try:
-                        await self.chat_repo.save_message(session_id=session_id, role="user", content=question, student_id=current_student_id)
-                        await self.chat_repo.save_message(session_id=session_id, role="assistant", content=answer, sources=[], student_id=current_student_id)
-                    except Exception as save_err:
-                        logger.error("Failed to persist out-of-scope turn: %s", save_err)
+                    if not is_temporary:
+                        try:
+                            await self.chat_repo.save_message(session_id=session_id, role="user", content=question, student_id=current_student_id)
+                            await self.chat_repo.save_message(session_id=session_id, role="assistant", content=payload_text, sources=[], student_id=current_student_id)
+                        except Exception as save_err:
+                            logger.error("Failed to persist out-of-scope turn: %s", save_err)
 
-                yield _format_sse_done_event(session_id)
-                return
+                    yield _format_sse_done_event(session_id)
+                    return
+
+            context_str = await self._inject_student_memory(context_str, current_student_id)
 
             # Yield metadata event containing sources (with content, doc_title, article, score)
             yield f"event: sources\ndata: {json.dumps(sources, ensure_ascii=False)}\n\n"

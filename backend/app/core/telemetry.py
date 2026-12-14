@@ -625,9 +625,79 @@ def _safe_float(value: Any) -> float:
     return 0.0
 
 
+_AI_CHAT_SPAN_NAMES: frozenset[str] = frozenset(
+    {
+        "chat.turn",
+        "chat.stream",
+        "orchestrator",
+        "router",
+        "guardrail",
+        "vector",
+        "rerank",
+        "llm",
+        "tool_call",
+        "cache",
+    }
+)
+_BACKGROUND_TRACE_PATH_PREFIXES: Tuple[str, ...] = (
+    "/api/v1/chat/notifications",
+    "/api/v1/admin/approvals",
+    "/api/v1/admin/traces",
+    "/health",
+    "/api/v1/status",
+    "/api/v1/auth/",
+    "/favicon.ico",
+)
+_FASTAPI_INTERNAL_SPAN_NAMES: frozenset[str] = frozenset(
+    {"fastapi.dependencies", "fastapi.endpoint", "fastapi.serialization"}
+)
+_HTTP_METHOD_PREFIX_RE = ("get ", "post ", "put ", "patch ", "delete ", "head ", "options ")
+
+
+def _is_background_or_noise_trace(
+    root_name: str,
+    spans: Sequence[Mapping[str, Any]],
+) -> bool:
+    """Return True for polling/health/CRUD FastAPI traces that do not belong to an AI chat turn."""
+    span_names = {str(s.get("name") or "").strip().lower() for s in spans if s.get("name")}
+    if span_names & _AI_CHAT_SPAN_NAMES:
+        return False
+
+    paths_and_routes: List[str] = []
+    for s in spans:
+        attrs = s.get("attributes")
+        if isinstance(attrs, Mapping):
+            for key in ("http.route", "url.path", "http.target"):
+                val = attrs.get(key)
+                if isinstance(val, str) and val.strip():
+                    paths_and_routes.append(val.strip().lower())
+
+    lower_root = str(root_name or "").strip().lower()
+    if any(
+        candidate.startswith(_BACKGROUND_TRACE_PATH_PREFIXES)
+        for candidate in paths_and_routes
+    ):
+        return True
+
+    if any(prefix in lower_root for prefix in _BACKGROUND_TRACE_PATH_PREFIXES):
+        return True
+
+    if any(
+        candidate in ("/api/v1/chat/stream", "/api/v1/chat/message", "/api/v1/chat")
+        for candidate in paths_and_routes
+    ):
+        return False
+
+    if (span_names & _FASTAPI_INTERNAL_SPAN_NAMES) or lower_root.startswith(_HTTP_METHOD_PREFIX_RE):
+        return True
+
+    return False
+
+
 def read_grouped_traces(
     limit: int = 50,
     trace_file: Optional[Union[str, Path]] = None,
+    include_background: bool = False,
 ) -> Dict[str, Any]:
     """Read local JSONL OpenTelemetry spans, group by trace_id, and compute summary stats."""
     safe_limit = max(1, min(200, int(limit or 50)))
@@ -673,6 +743,7 @@ def read_grouped_traces(
             logger.warning("Could not read telemetry trace file (%s)", type(exc).__name__)
 
     trace_items: List[Tuple[int, Dict[str, Any]]] = []
+    filtered_background_count = 0
     total_input_tokens = 0
     total_output_tokens = 0
     total_thinking_tokens = 0
@@ -750,6 +821,10 @@ def read_grouped_traces(
                 trace_cost += cost_val
 
         root_span, children_tree = _build_span_tree(enriched_spans)
+        if not include_background and _is_background_or_noise_trace(root_span["name"], ordered):
+            filtered_background_count += 1
+            continue
+
         computed_wall_ms = round(max(0, max_end_ns - min_start_ns) / 1_000_000.0, 2)
         total_duration_ms = round(max(float(root_span["duration_ms"]), computed_wall_ms), 2)
 
@@ -795,6 +870,8 @@ def read_grouped_traces(
         "summary": {
             "total_traces": total_traces,
             "returned_traces": len(limited_traces),
+            "filtered_background_traces": filtered_background_count,
+            "include_background": bool(include_background),
             "total_input_tokens": total_input_tokens,
             "total_output_tokens": total_output_tokens,
             "total_thinking_tokens": total_thinking_tokens,

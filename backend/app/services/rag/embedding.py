@@ -6,7 +6,7 @@ import math
 from typing import List, Optional
 from google.genai import types
 from app.core.config import settings
-from app.core.key_manager import key_manager
+from app.core.key_manager import is_valid_gemini_key, key_manager
 
 logger = logging.getLogger(__name__)
 
@@ -100,8 +100,8 @@ class EmbeddingService:
         if not clean_text:
             return generate_pseudo_embedding("empty", dim=self.expected_dim)
 
-        # Fast check: If no keys start with 'AIza', immediately skip (0ms) to pseudo-embedding
-        valid_keys = getattr(key_manager, "valid_aiza_keys", [k for k in getattr(key_manager, "_keys", []) if k and k.startswith("AIza")])
+        # Fast check: If no valid Gemini keys ('AIza' / 'AQ.'), immediately skip (0ms) to pseudo-embedding
+        valid_keys = getattr(key_manager, "valid_gemini_keys", [k for k in getattr(key_manager, "_keys", []) if is_valid_gemini_key(k)])
         if not valid_keys:
             return generate_pseudo_embedding(clean_text, dim=self.expected_dim)
 
@@ -109,7 +109,7 @@ class EmbeddingService:
 
         for attempt in range(max_retries):
             api_key = key_manager.get_next_key()
-            if not api_key.startswith("AIza"):
+            if not is_valid_gemini_key(api_key):
                 continue
             try:
                 client = key_manager.get_client(api_key)
@@ -155,8 +155,8 @@ class EmbeddingService:
 
         all_embeddings: List[List[float]] = []
 
-        # Check if we should attempt Gemini API with valid 'AIza' keys
-        valid_keys = getattr(key_manager, "valid_aiza_keys", [k for k in getattr(key_manager, "_keys", []) if k and k.startswith("AIza")])
+        # Check if we should attempt Gemini API with valid Gemini keys ('AIza' / 'AQ.')
+        valid_keys = getattr(key_manager, "valid_gemini_keys", [k for k in getattr(key_manager, "_keys", []) if is_valid_gemini_key(k)])
 
         if valid_keys:
             for i in range(0, len(texts), batch_size):
@@ -166,7 +166,7 @@ class EmbeddingService:
 
                 for attempt in range(max_retries):
                     api_key = key_manager.get_next_key()
-                    if not api_key.startswith("AIza"):
+                    if not is_valid_gemini_key(api_key):
                         continue
                     try:
                         client = key_manager.get_client(api_key)
@@ -204,7 +204,7 @@ class EmbeddingService:
                         all_embeddings.append(generate_pseudo_embedding(single_text, dim=self.expected_dim))
         else:
             # Direct Smart Offline Fallback (0ms wait)
-            logger.info("Generating %d pseudo-embeddings via Smart Offline Fallback (0 valid 'AIza' keys)", len(texts))
+            logger.info("Generating %d pseudo-embeddings via Smart Offline Fallback (0 valid Gemini keys)", len(texts))
             for single_text in texts:
                 all_embeddings.append(generate_pseudo_embedding(single_text, dim=self.expected_dim))
 

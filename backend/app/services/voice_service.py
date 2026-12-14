@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from google import genai
 from google.genai import types
 from app.core.config import settings
-from app.core.key_manager import key_manager
+from app.core.key_manager import is_valid_gemini_key, key_manager
 
 logger = logging.getLogger(__name__)
 
@@ -202,7 +202,7 @@ class VoiceService:
         if not audio_bytes:
             raise ValueError("Audio data is empty.")
 
-        valid_keys = getattr(key_manager, "valid_aiza_keys", [k for k in getattr(key_manager, "_keys", []) if k and k.startswith("AIza")])
+        valid_keys = getattr(key_manager, "valid_gemini_keys", [k for k in getattr(key_manager, "_keys", []) if is_valid_gemini_key(k)])
         max_retries = max(len(valid_keys), 3)
         last_error: Optional[Exception] = None
 
@@ -214,7 +214,7 @@ class VoiceService:
 
         for attempt in range(max_retries):
             api_key = key_manager.get_next_key()
-            if not api_key.startswith("AIza"):
+            if not is_valid_gemini_key(api_key):
                 continue
             try:
                 client = key_manager.get_client(api_key=api_key)

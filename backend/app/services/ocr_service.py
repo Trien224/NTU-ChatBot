@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple, Union
 from PIL import Image, ImageOps
 from pypdf import PdfReader
 from app.core.config import settings
-from app.core.key_manager import key_manager
+from app.core.key_manager import is_valid_gemini_key, key_manager
 from app.core.logging import get_logger, log_latency
 
 logger = get_logger(__name__)
@@ -124,9 +124,9 @@ class OCRService:
 
     def _tier3_gemini_vision(self, jpeg_bytes: bytes, label: str = "") -> Optional[str]:
         """Tier 3: Multimodal Gemini Vision API fallback with automatic key rotation and failover."""
-        valid_keys = getattr(key_manager, "valid_aiza_keys", [k for k in getattr(key_manager, "_keys", []) if k and k.startswith("AIza")])
+        valid_keys = getattr(key_manager, "valid_gemini_keys", [k for k in getattr(key_manager, "_keys", []) if is_valid_gemini_key(k)])
         if not valid_keys:
-            logger.debug("No valid Gemini API key ('AIza...') available for Vision fallback.")
+            logger.debug("No valid Gemini API key ('AIza'/'AQ.') available for Vision fallback.")
             return None
 
         prompt = (
@@ -140,7 +140,7 @@ class OCRService:
         max_attempts = min(len(valid_keys), 2)
         for attempt in range(max_attempts):
             api_key = key_manager.get_next_key()
-            if not api_key.startswith("AIza"):
+            if not is_valid_gemini_key(api_key):
                 continue
 
             try:

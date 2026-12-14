@@ -66,6 +66,10 @@ def get_default_gpa_config() -> GpaConfigModel:
             warning_gpa_next=1.00,
             warning_max_f_credits=24,
         ),
+        datn_deadline="2026-06-15",
+        datn_warn_days=30,
+        gpa_warning_threshold=2.00,
+        gpa_datn_min=2.00,
         updated_at=datetime.now(timezone.utc),
     )
 
@@ -141,6 +145,46 @@ class ChatRepository:
         session_doc.pop("_id", None)
         logger.info("Created new chat session: %s (student: %s)", session_id, clean_sid)
         return SessionMeta(**session_doc)
+
+    async def _resolve_active_doc_title(
+        self,
+        active_doc_ids: Optional[List[str]],
+        student_id: Optional[str],
+    ) -> Optional[str]:
+        """Resolve an uploaded or official document title strictly scoped by student_id."""
+        clean_doc_ids = [
+            d.strip() for d in (active_doc_ids or []) if isinstance(d, str) and d.strip()
+        ]
+        if not clean_doc_ids:
+            return None
+
+        clean_sid = student_id.strip() if isinstance(student_id, str) and student_id.strip() else None
+        try:
+            db = get_database()
+            doc_record: Optional[Dict[str, Any]] = None
+            if clean_sid:
+                doc_record = await db[settings.STUDENT_VECTOR_COLLECTION].find_one(
+                    {
+                        "metadata.doc_id": {"$in": clean_doc_ids},
+                        "metadata.student_id": clean_sid,
+                    },
+                    {"metadata.title": 1, "metadata.filename": 1},
+                )
+            if not doc_record:
+                doc_record = await db[settings.VECTOR_COLLECTION].find_one(
+                    {
+                        "metadata.doc_id": {"$in": clean_doc_ids},
+                        "metadata.scope": {"$ne": "student"},
+                    },
+                    {"metadata.title": 1, "metadata.filename": 1},
+                )
+            if doc_record:
+                meta = doc_record.get("metadata", doc_record)
+                if isinstance(meta, dict):
+                    return meta.get("title") or meta.get("filename")
+        except Exception as doc_err:
+            logger.debug("Could not resolve document title for session naming: %s", doc_err)
+        return None
 
     async def save_message(
         self,
@@ -220,24 +264,7 @@ class ChatRepository:
             if not suggested_title:
                 suggested_title = "Cuộc trò chuyện mới"
 
-            doc_name = None
-            if active_doc_ids:
-                try:
-                    db = get_database()
-                    first_doc = await db["student_chunks"].find_one(
-                        {"metadata.doc_id": {"$in": active_doc_ids}},
-                        {"metadata.title": 1, "metadata.filename": 1},
-                    )
-                    if not first_doc:
-                        first_doc = await db[settings.VECTOR_COLLECTION].find_one(
-                            {"metadata.doc_id": {"$in": active_doc_ids}},
-                            {"metadata.title": 1, "metadata.filename": 1},
-                        )
-                    if first_doc:
-                        meta = first_doc.get("metadata", first_doc)
-                        doc_name = meta.get("title") or meta.get("filename")
-                except Exception as doc_err:
-                    logger.debug("Could not resolve document title for session naming: %s", doc_err)
+            doc_name = await self._resolve_active_doc_title(active_doc_ids, clean_student_id)
 
             if not doc_name and sources:
                 for s in sources:
@@ -579,6 +606,93 @@ class ChatRepository:
             logger.warning("Failed to get student %s: %s", student_id, exc)
             return None
 
+    @staticmethod
+    def _serialize_memory_profile(profile: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Convert nested memory_profile datetimes into ISO strings for safe API responses."""
+        if not isinstance(profile, dict):
+            return {}
+        cleaned = dict(profile)
+        if isinstance(cleaned.get("updated_at"), datetime):
+            cleaned["updated_at"] = cleaned["updated_at"].isoformat()
+        return cleaned
+
+    async def get_student_memory(self, student_id: str) -> Dict[str, Any]:
+        """Read nested long-term memory_profile for an authenticated student."""
+        clean_sid = (student_id or "").strip()
+        if not clean_sid:
+            return {}
+        try:
+            doc = await self.students_collection.find_one(
+                {"student_id": clean_sid},
+                {"_id": 0, "memory_profile": 1},
+            )
+            raw_profile = doc.get("memory_profile") if isinstance(doc, dict) else None
+            return self._serialize_memory_profile(raw_profile)
+        except Exception as exc:
+            logger.warning("Failed to read memory_profile for %s: %s", clean_sid, exc)
+            return {}
+
+    async def update_student_memory(
+        self,
+        student_id: str,
+        updates: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Merge extracted academic facts into students.memory_profile without overwriting existing fields."""
+        clean_sid = (student_id or "").strip()
+        if not clean_sid or not isinstance(updates, dict) or not updates:
+            return await self.get_student_memory(clean_sid) if clean_sid else {}
+
+        try:
+            existing_doc = await self.students_collection.find_one(
+                {"student_id": clean_sid},
+                {"_id": 0, "memory_profile": 1},
+            )
+            existing_mem = (
+                existing_doc.get("memory_profile")
+                if isinstance(existing_doc, dict) and isinstance(existing_doc.get("memory_profile"), dict)
+                else {}
+            )
+            from app.services.agent.memory import merge_memory_profile
+
+            merged_mem = merge_memory_profile(existing_mem, updates)
+            now = datetime.now(timezone.utc)
+            await self.students_collection.update_one(
+                {"student_id": clean_sid},
+                {
+                    "$set": {
+                        "memory_profile": merged_mem,
+                        "last_active": now,
+                    },
+                    "$setOnInsert": {
+                        "student_id": clean_sid,
+                        "full_name": f"Sinh viên {clean_sid}",
+                        "faculty": "Công nghệ Thông tin",
+                        "role": "student",
+                        "created_at": now,
+                    },
+                },
+                upsert=True,
+            )
+            return self._serialize_memory_profile(merged_mem)
+        except Exception as exc:
+            logger.warning("Failed to update memory_profile for %s: %s", clean_sid, exc)
+            return {}
+
+    async def clear_student_memory(self, student_id: str) -> bool:
+        """Clear long-term memory_profile for a single student."""
+        clean_sid = (student_id or "").strip()
+        if not clean_sid:
+            return False
+        try:
+            res = await self.students_collection.update_one(
+                {"student_id": clean_sid},
+                {"$unset": {"memory_profile": ""}},
+            )
+            return bool(res.matched_count > 0)
+        except Exception as exc:
+            logger.warning("Failed to clear memory_profile for %s: %s", clean_sid, exc)
+            return False
+
     async def authenticate_or_provision_student(
         self,
         student_id: str,
@@ -829,9 +943,13 @@ class ChatRepository:
         cleaned.pop("_id", None)
         cleaned.pop("config_id", None)
         cleaned.pop("kind", None)
-        for key in ("created_at", "reviewed_at"):
+        for key in ("created_at", "reviewed_at", "resolved_at", "notified_at"):
             if isinstance(cleaned.get(key), datetime):
                 cleaned[key] = cleaned[key].isoformat()
+        cleaned.setdefault("student_notified", False)
+        cleaned["student_notified"] = bool(cleaned["student_notified"])
+        if "admin_note" not in cleaned:
+            cleaned["admin_note"] = str(cleaned.get("review_note") or "")
         return cleaned
 
     async def create_hitl_request(
@@ -863,6 +981,9 @@ class ChatRepository:
             "reviewed_by": None,
             "reviewed_at": None,
             "review_note": "",
+            "resolved_at": None,
+            "admin_note": "",
+            "student_notified": False,
         }
         await self.system_configs_collection.insert_one(doc)
         return self._serialize_hitl_doc(doc)
@@ -928,6 +1049,7 @@ class ChatRepository:
             return "not_found", None
 
         now = datetime.now(timezone.utc)
+        clean_note = (review_note or "").strip()
         updated = await self.system_configs_collection.find_one_and_update(
             {
                 "kind": "hitl_approval_request",
@@ -939,7 +1061,10 @@ class ChatRepository:
                     "status": decision,
                     "reviewed_by": (reviewed_by or "ntu_admin").strip(),
                     "reviewed_at": now,
-                    "review_note": (review_note or "").strip(),
+                    "review_note": clean_note,
+                    "resolved_at": now,
+                    "admin_note": clean_note,
+                    "student_notified": False,
                 }
             },
             return_document=True,
@@ -952,6 +1077,103 @@ class ChatRepository:
         if existing is None:
             return "not_found", None
         return "already_decided", existing
+
+    async def list_unnotified_resolved_hitl(
+        self,
+        student_id: str,
+        limit: int = 20,
+    ) -> List[Dict[str, Any]]:
+        """List approved/rejected HITL requests not yet acknowledged by the owning student."""
+        clean_sid = (student_id or "").strip()
+        if not clean_sid:
+            return []
+        try:
+            capped = max(1, min(limit, 50))
+            cursor = (
+                self.system_configs_collection.find(
+                    {
+                        "kind": "hitl_approval_request",
+                        "student_id": clean_sid,
+                        "status": {"$in": ["approved", "rejected"]},
+                        "student_notified": {"$ne": True},
+                    },
+                    {"_id": 0, "config_id": 0, "kind": 0},
+                )
+                .sort([("resolved_at", -1), ("reviewed_at", -1), ("created_at", -1)])
+                .limit(capped)
+            )
+            docs = await cursor.to_list(length=capped)
+            return [self._serialize_hitl_doc(doc) for doc in docs]
+        except Exception as exc:
+            logger.warning("Failed to list unnotified HITL requests for %s: %s", clean_sid, exc)
+            return []
+
+    async def ack_student_hitl_notifications(
+        self,
+        student_id: str,
+        request_ids: Optional[List[str]] = None,
+    ) -> int:
+        """Mark resolved HITL requests as student_notified=True strictly for the owning student."""
+        clean_sid = (student_id or "").strip()
+        if not clean_sid:
+            return 0
+        try:
+            query_filter: Dict[str, Any] = {
+                "kind": "hitl_approval_request",
+                "student_id": clean_sid,
+                "status": {"$in": ["approved", "rejected"]},
+                "student_notified": {"$ne": True},
+            }
+            if request_ids:
+                clean_ids = [rid.strip() for rid in request_ids if isinstance(rid, str) and rid.strip()]
+                if not clean_ids:
+                    return 0
+                query_filter["request_id"] = {"$in": clean_ids}
+
+            now = datetime.now(timezone.utc)
+            res = await self.system_configs_collection.update_many(
+                query_filter,
+                {"$set": {"student_notified": True, "notified_at": now}},
+            )
+            return int(res.modified_count)
+        except Exception as exc:
+            logger.warning("Failed to acknowledge HITL notifications for %s: %s", clean_sid, exc)
+            return 0
+
+    async def get_proactive_config(self) -> Dict[str, Any]:
+        """Load proactive DATN deadline and GPA thresholds fail-open from system_configs."""
+        defaults: Dict[str, Any] = {
+            "datn_deadline": "2026-06-15",
+            "datn_warn_days": 30,
+            "gpa_warning_threshold": 2.0,
+            "gpa_datn_min": 2.0,
+        }
+        try:
+            gpa_cfg = await self.get_gpa_config()
+            defaults.update(
+                {
+                    "datn_deadline": gpa_cfg.datn_deadline,
+                    "datn_warn_days": int(gpa_cfg.datn_warn_days),
+                    "gpa_warning_threshold": float(gpa_cfg.gpa_warning_threshold),
+                    "gpa_datn_min": float(gpa_cfg.gpa_datn_min),
+                }
+            )
+        except Exception as exc:
+            logger.debug("Using fallback proactive config defaults: %s", exc)
+
+        try:
+            override_doc = await self.system_configs_collection.find_one(
+                {"config_id": "ntu_proactive_config"},
+                {"_id": 0},
+            )
+            if isinstance(override_doc, dict):
+                for key in ("datn_deadline", "datn_warn_days", "gpa_warning_threshold", "gpa_datn_min"):
+                    if key in override_doc:
+                        defaults[key] = override_doc[key]
+        except Exception as exc:
+            logger.debug("Optional proactive config override lookup skipped: %s", exc)
+
+        return defaults
 
     async def export_student_data(self, student_id: Optional[str] = None) -> Dict[str, Any]:
         """Export session and message history as JSON for backup."""

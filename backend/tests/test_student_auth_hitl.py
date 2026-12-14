@@ -828,18 +828,17 @@ class TestSecurityHardeningRegression:
             if export_meta_path is not None:
                 export_meta_path.unlink(missing_ok=True)
 
-    def test_expired_student_cookie_falls_back_to_valid_admin_cookie(
+    def test_expired_student_cookie_and_invalid_bearer_fail_closed_despite_admin_cookie(
         self,
         client: TestClient,
     ) -> None:
-        doc_owner_sid = "SV_COOKIE_FALLBACK"
-        doc_id = _upload_student_doc(client, student_id=doc_owner_sid, content="Tai lieu kiem thu cookie fallback.")
+        doc_owner_sid = "SV_COOKIE_FAILCLOSED"
+        doc_id = _upload_student_doc(client, student_id=doc_owner_sid, content="Tai lieu kiem thu fail-closed.")
 
         try:
             expired_student_tok = create_student_token("SV_EXPIRED_COOKIE", expire_hours=-2)
             admin_tok, _ = create_admin_token()
 
-            # Direct helper check
             from starlette.requests import Request as StarletteRequest
 
             scope_with_both = {
@@ -853,21 +852,29 @@ class TestSecurityHardeningRegression:
                     )
                 ],
             }
-            sid, is_admin = resolve_student_or_admin(StarletteRequest(scope_with_both), require_auth=True)
-            assert is_admin is True and sid is None
+            with pytest.raises(Exception) as exc_info:
+                resolve_student_or_admin(StarletteRequest(scope_with_both), require_auth=True)
+            assert getattr(exc_info.value, "status_code", None) == 401
 
-            # Real FastAPI endpoint check using expired student cookie + valid admin cookie
+            # Expired student cookie + valid admin cookie on endpoint -> 401 fail-closed
             client.cookies.clear()
             client.cookies.set(STUDENT_COOKIE_NAME, expired_student_tok)
             client.cookies.set(ADMIN_COOKIE_NAME, admin_tok)
-            resp = client.get(f"/api/v1/documents/{doc_id}/detail")
-            assert resp.status_code == 200
-
-            # If admin cookie is also invalid/absent -> 401
-            client.cookies.clear()
-            client.cookies.set(STUDENT_COOKIE_NAME, expired_student_tok)
-            client.cookies.set(ADMIN_COOKIE_NAME, "bad.admin.token")
             assert client.get(f"/api/v1/documents/{doc_id}/detail").status_code == 401
+
+            # Invalid Bearer + valid admin cookie -> 401 fail-closed
+            assert (
+                client.get(
+                    f"/api/v1/documents/{doc_id}/detail",
+                    headers={"Authorization": f"Bearer {expired_student_tok}"},
+                ).status_code
+                == 401
+            )
+
+            # Pure valid admin cookie without invalid Bearer/student cookie -> 200
+            client.cookies.clear()
+            client.cookies.set(ADMIN_COOKIE_NAME, admin_tok)
+            assert client.get(f"/api/v1/documents/{doc_id}/detail").status_code == 200
         finally:
             client.cookies.clear()
             client.delete(f"/api/v1/documents/{doc_id}", headers={"Authorization": f"Bearer {create_admin_token()[0]}"})
@@ -914,27 +921,34 @@ class TestSecurityHardeningRegression:
         self,
         client: TestClient,
         test_db: Any,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         rate_sid = "22119988"
         test_db["students"].delete_many({"student_id": rate_sid})
         reset_login_rate_limiter()
-        login_rate_limiter.enable_for_tests(True)
 
         try:
-            admin_ip_headers = {"X-Forwarded-For": "203.0.113.10"}
-            for _ in range(LOGIN_RATE_LIMIT_MAX_FAILURES):
-                r = client.post("/api/v1/auth/admin-login", json={"pin": "WRONG_ADMIN"}, headers=admin_ip_headers)
+            # With TRUST_PROXY_HEADERS=False (default), spoofed X-Forwarded-For cannot bypass 429
+            monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", False, raising=False)
+            for idx in range(LOGIN_RATE_LIMIT_MAX_FAILURES):
+                r = client.post(
+                    "/api/v1/auth/admin-login",
+                    json={"pin": "WRONG_ADMIN"},
+                    headers={"X-Forwarded-For": f"198.51.100.{idx + 1}"},
+                )
                 assert r.status_code == 401
 
-            blocked_admin = client.post(
+            blocked_spoofed = client.post(
                 "/api/v1/auth/admin-login",
                 json={"pin": TEST_ADMIN_PIN},
-                headers=admin_ip_headers,
+                headers={"X-Forwarded-For": "198.51.100.250"},
             )
-            assert blocked_admin.status_code == 429
-            assert int(blocked_admin.headers.get("retry-after", "0")) >= 1
+            assert blocked_spoofed.status_code == 429
+            assert int(blocked_spoofed.headers.get("retry-after", "0")) >= 1
 
             # Student login is rate-limited independently per endpoint
+            reset_login_rate_limiter()
+            monkeypatch.setattr(settings, "TRUST_PROXY_HEADERS", True, raising=False)
             stu_ip_headers = {"X-Forwarded-For": "203.0.113.11"}
             for _ in range(LOGIN_RATE_LIMIT_MAX_FAILURES):
                 r = client.post(
@@ -952,7 +966,7 @@ class TestSecurityHardeningRegression:
             assert blocked_stu.status_code == 429
             assert int(blocked_stu.headers.get("retry-after", "0")) >= 1
 
-            # Separate IP is unaffected
+            # Separate trusted proxy IP is unaffected
             other_ip_resp = client.post(
                 "/api/v1/auth/student/login",
                 json={"student_id": rate_sid, "pin": TEST_STUDENT_DEFAULT_PIN},
@@ -964,3 +978,47 @@ class TestSecurityHardeningRegression:
             reset_login_rate_limiter()
             client.cookies.clear()
             test_db["students"].delete_many({"student_id": rate_sid})
+
+    def test_auth_me_optional_query_returns_200_unauthenticated_while_strict_keeps_401(
+        self,
+        client: TestClient,
+        admin_headers: Dict[str, str],
+    ) -> None:
+        """Boot checks with ?optional=1 return 200 authenticated=false; strict calls keep returning 401."""
+        client.cookies.clear()
+
+        strict_student = client.get("/api/v1/auth/student/me")
+        assert strict_student.status_code == 401
+
+        opt_student = client.get("/api/v1/auth/student/me?optional=1")
+        assert opt_student.status_code == 200
+        assert opt_student.json()["authenticated"] is False
+        assert opt_student.json()["student_id"] is None
+
+        strict_admin = client.get("/api/v1/auth/admin-me")
+        assert strict_admin.status_code == 401
+
+        opt_admin = client.get("/api/v1/auth/admin-me?optional=1")
+        assert opt_admin.status_code == 200
+        assert opt_admin.json() == {"authenticated": False, "role": None, "sub": None}
+
+        # Valid admin token still reports authenticated=True even with ?optional=1
+        opt_admin_authed = client.get("/api/v1/auth/admin-me?optional=1", headers=admin_headers)
+        assert opt_admin_authed.status_code == 200
+        assert opt_admin_authed.json()["authenticated"] is True
+        assert opt_admin_authed.json()["role"] == "admin"
+
+        # Invalid/tampered bearer header also falls back cleanly when ?optional=1 is set
+        opt_admin_bad = client.get(
+            "/api/v1/auth/admin-me?optional=1",
+            headers={"Authorization": "Bearer tampered.invalid.token"},
+        )
+        assert opt_admin_bad.status_code == 200
+        assert opt_admin_bad.json()["authenticated"] is False
+
+        opt_student_bad = client.get(
+            "/api/v1/auth/student/me?optional=1",
+            headers={"X-Student-Token": "tampered.invalid.token"},
+        )
+        assert opt_student_bad.status_code == 200
+        assert opt_student_bad.json()["authenticated"] is False

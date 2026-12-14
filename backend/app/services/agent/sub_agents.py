@@ -141,8 +141,16 @@ class _BaseRagSubAgent(BaseSubAgent):
 
         is_three_pillar = "[PHẦN A" in context_str
         if not is_three_pillar and (not sources or not context_str.strip()):
+            action, payload_text = await pipeline._resolve_empty_retrieval_action(
+                question=state.question,
+                current_student_id=state.clean_student_id,
+                is_temporary=state.is_temporary,
+            )
+            if action == "passthrough":
+                state.sources = []
+                return history, payload_text, []
             state.sources = []
-            state.raw_answer = sanitize_output(get_out_of_scope_reply(state.question)).text
+            state.raw_answer = payload_text
             state.out_of_scope_after_rag = True
             return None
 

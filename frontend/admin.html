@@ -55,6 +55,17 @@
       </div>
 
       <form id="form-admin-login" autocomplete="off">
+        <input
+          id="admin-username-hidden"
+          name="username"
+          type="text"
+          value="ntu_admin"
+          autocomplete="username"
+          tabindex="-1"
+          aria-hidden="true"
+          readonly
+          hidden
+        />
         <div class="form-group">
           <label class="form-label" for="admin-pin-input">
             Mã PIN Giáo vụ<span class="req">*</span>
@@ -596,6 +607,22 @@
                 </div>
               </div>
             </div>
+
+            <div class="admin-rule-group admin-rule-span-2">
+              <h4 class="admin-rule-group-title">Cảnh báo chủ động &amp; Mốc ĐATN</h4>
+              <div class="admin-rule-fields">
+                <div class="form-group">
+                  <label class="form-label" for="proactive-datn-deadline">Hạn nộp ĐATN</label>
+                  <input id="proactive-datn-deadline" name="datn_deadline" class="form-input mono-num" type="date" autocomplete="off" />
+                  <p class="form-hint">Để trống nếu tạm tắt nhắc hạn ĐATN chủ động.</p>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="proactive-gpa-warning">Ngưỡng cảnh báo GPA (&lt;)</label>
+                  <input id="proactive-gpa-warning" name="gpa_warning_threshold" class="form-input mono-num" type="number" min="0" max="4" step="0.01" autocomplete="off" />
+                  <p class="form-hint">Nhắc chủ động khi GPA đã ghi nhận của sinh viên thấp hơn ngưỡng này.</p>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -676,6 +703,10 @@
               <option value="50" selected>50 lượt gần nhất</option>
               <option value="100">100 lượt gần nhất</option>
             </select>
+            <label class="admin-trace-toggle-label" for="admin-trace-include-bg">
+              <input id="admin-trace-include-bg" name="include_background" type="checkbox" autocomplete="off" />
+              <span>Hiện cả request nền</span>
+            </label>
             <button id="btn-refresh-traces" class="btn btn-secondary btn-sm" type="button">
               Làm mới
             </button>

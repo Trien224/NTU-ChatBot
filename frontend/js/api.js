@@ -251,8 +251,9 @@ export async function adminLogin(pin) {
   return data;
 }
 
-export function adminMe() {
-  return apiRequest(`${API_BASE}/auth/admin-me`, { admin: true });
+export function adminMe({ optional = false } = {}) {
+  const qs = optional ? "?optional=1" : "";
+  return apiRequest(`${API_BASE}/auth/admin-me${qs}`, { admin: true });
 }
 
 export async function adminLogout() {
@@ -286,8 +287,9 @@ export async function studentAuthLogin({
   return data;
 }
 
-export function studentAuthMe() {
-  return apiRequest(`${API_BASE}/auth/student/me`, { student: true });
+export function studentAuthMe({ optional = false } = {}) {
+  const qs = optional ? "?optional=1" : "";
+  return apiRequest(`${API_BASE}/auth/student/me${qs}`, { student: true });
 }
 
 export async function studentAuthLogout() {
@@ -616,6 +618,34 @@ export function getGpaConfig() {
   return apiRequest(`${API_BASE}/chat/gpa-config`);
 }
 
+/* ==========================================================================
+   Student Long-Term Memory & Proactive Alerts (/api/v1/chat/memory, notifications)
+   ========================================================================== */
+
+export function getStudentMemory() {
+  return apiRequest(`${API_BASE}/chat/memory`, { student: true });
+}
+
+export function clearStudentMemory() {
+  return apiRequest(`${API_BASE}/chat/memory`, {
+    method: "DELETE",
+    student: true,
+  });
+}
+
+export function getProactiveNotifications() {
+  return apiRequest(`${API_BASE}/chat/notifications`, { student: true });
+}
+
+export function ackNotifications(requestIds = null) {
+  const body = Array.isArray(requestIds) && requestIds.length ? { request_ids: requestIds } : {};
+  return apiRequest(`${API_BASE}/chat/notifications/ack`, {
+    method: "POST",
+    body,
+    student: true,
+  });
+}
+
 export function updateGpaConfig(config) {
   return apiRequest(`${API_BASE}/chat/gpa-config`, {
     method: "PUT",
@@ -640,8 +670,11 @@ export function getAdminOverviewDetails(limit = 50) {
   return apiRequest(`${API_BASE}/chat/admin-overview-details${qs}`, { admin: true });
 }
 
-export function getAdminTraces(limit = 50) {
-  const qs = buildQuery({ limit });
+export function getAdminTraces(limit = 50, { includeBackground = false } = {}) {
+  const qs = buildQuery({
+    limit,
+    include_background: includeBackground ? "true" : "false",
+  });
   return apiRequest(`${API_BASE}/admin/traces${qs}`, { admin: true });
 }
 
@@ -762,12 +795,15 @@ export function restoreSeedDocuments() {
    Voice STT / TTS (/api/v1/voice/*)
    ========================================================================== */
 
-export function transcribeAudio(audioBlob, filename = "recording.webm") {
+export function transcribeAudio(audioBlob, filename = "recording.webm", { admin = false } = {}) {
   const formData = new FormData();
   formData.append("audio", audioBlob, filename);
+  const useAdmin = Boolean(admin) || (!getStudentToken() && Boolean(getAdminToken()));
   return apiRequest(`${API_BASE}/voice/transcribe`, {
     method: "POST",
     body: formData,
+    admin: useAdmin,
+    student: !useAdmin,
   });
 }
 

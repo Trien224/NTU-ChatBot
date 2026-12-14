@@ -45,11 +45,15 @@ venv.bak/
 .env.*
 !.env.example
 
-# IDE & Editor settings
+# IDE, Editor settings & Design backups
 .idea/
 .vscode/
 *.swp
 *.swo
+*.vpp
+*.vpp.*
+*.bak
+*.bak_*
 *~
 .DS_Store
 Thumbs.db
