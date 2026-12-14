@@ -396,10 +396,6 @@ class ChatRepository:
                     logger.warning("Auto-purge trash notice: %s", exp_err)
             elif clean_status == "active":
                 query_filter["is_deleted"] = {"$ne": True}
-                try:
-                    await self.cleanup_duplicate_generic_sessions()
-                except Exception as clean_err:
-                    logger.debug("Cleanup duplicate generic notice: %s", clean_err)
 
             cursor = (
                 self.sessions_collection.find(query_filter, {"_id": 0})
@@ -549,16 +545,19 @@ class ChatRepository:
             logger.error("Failed to empty trash: %s", exc, exc_info=True)
             return 0
 
-    async def cleanup_duplicate_generic_sessions(self) -> int:
+    async def cleanup_duplicate_generic_sessions(self, student_id: Optional[str] = None) -> int:
         """Clean up duplicate generic session titles and move orphan/test sessions to trash."""
         try:
             now_utc = datetime.now(timezone.utc)
-            cursor = self.sessions_collection.find({
+            query_filter: Dict[str, Any] = {
                 "$or": [
                     {"title": {"$regex": r"^\s*Trong tài liệu", "$options": "i"}},
                     {"title": {"$regex": r"^\s*Tài liệu trên", "$options": "i"}},
                 ]
-            })
+            }
+            if student_id and student_id.strip():
+                query_filter["student_id"] = student_id.strip()
+            cursor = self.sessions_collection.find(query_filter)
             generic_sessions = await cursor.to_list(length=300)
             if not generic_sessions:
                 return 0
@@ -710,7 +709,8 @@ class ChatRepository:
         existing = await self.students_collection.find_one({"student_id": clean_id})
 
         if existing and existing.get("pin_hash"):
-            if not verify_student_pin(clean_pin, str(existing["pin_hash"])):
+            pin_valid = await asyncio.to_thread(verify_student_pin, clean_pin, str(existing["pin_hash"]))
+            if not pin_valid:
                 return None
             update_fields: Dict[str, Any] = {"last_active": now, "role": "student"}
             if full_name and full_name.strip():
@@ -729,7 +729,7 @@ class ChatRepository:
         if not hmac.compare_digest(clean_pin, default_pin):
             return None
 
-        pin_hash = hash_student_pin(clean_pin)
+        pin_hash = await asyncio.to_thread(hash_student_pin, clean_pin)
         if not existing:
             doc = {
                 "student_id": clean_id,

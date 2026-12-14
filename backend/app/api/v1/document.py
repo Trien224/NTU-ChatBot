@@ -4,6 +4,7 @@ Access Control:
 - NTU system document (doc_id == 'ntu_quy_che_2026') is read-only and cannot be deleted.
 - Student-uploaded documents are tagged with student_id and support View/Rename/Delete.
 """
+import asyncio
 import json
 import logging
 import re
@@ -226,6 +227,22 @@ MIME_TYPE_MAP: Dict[str, str] = {
 }
 
 
+def _preprocess_camera_image(temp_path: Path) -> Path:
+    """Preprocess camera photo (RGB, EXIF orientation, autocontrast); fall back to raw image on error."""
+    try:
+        with Image.open(temp_path) as img:
+            img_rgb = img.convert("RGB")
+            img_transposed = ImageOps.exif_transpose(img_rgb) or img_rgb
+            img_contrast = ImageOps.autocontrast(img_transposed, cutoff=1)
+
+            processed_path = temp_path.with_name(f"proc_{temp_path.stem}.jpg")
+            img_contrast.save(processed_path, format="JPEG", quality=95)
+            return processed_path
+    except Exception as img_err:
+        logger.warning("Pillow camera image preprocessing warning (%s), falling back to raw image", img_err)
+        return temp_path
+
+
 def self_extract_xlsx(file_path: Path) -> str:
     """Extract text and tabular data from Excel (.xlsx) files using openpyxl or native zipfile xml."""
     try:
@@ -431,19 +448,19 @@ async def upload_document(
         docx_images_count = 0
 
         if file_ext == ".pdf":
-            extracted_text = ocr_service.extract_text_from_pdf(temp_path)
+            extracted_text = await ocr_service.extract_text_from_pdf_async(temp_path)
         elif file_ext in {".png", ".jpg", ".jpeg", ".webp"}:
-            extracted_text = ocr_service.extract_text_from_image(temp_path)
+            extracted_text = await ocr_service.extract_text_from_image_async(temp_path)
         elif file_ext in {".docx", ".doc"}:
-            docx_info = ocr_service.extract_text_from_docx(temp_path)
+            docx_info = await ocr_service.extract_text_from_docx_async(temp_path)
             extracted_text = docx_info.get("text", "")
             docx_outline = docx_info.get("outline", [])
             docx_tables_count = docx_info.get("tables_count", 0)
             docx_images_count = docx_info.get("images_count", 0)
         elif file_ext == ".xlsx":
-            extracted_text = self_extract_xlsx(temp_path)
+            extracted_text = await asyncio.to_thread(self_extract_xlsx, temp_path)
         elif file_ext in {".txt", ".csv", ".md", ".json"}:
-            extracted_text = self_extract_textual_data(temp_path, file_ext)
+            extracted_text = await asyncio.to_thread(self_extract_textual_data, temp_path, file_ext)
         elif file_ext in {".mp4", ".webm", ".mp3", ".wav"}:
             mime_map = {
                 ".mp4": "video/mp4",
@@ -451,7 +468,7 @@ async def upload_document(
                 ".mp3": "audio/mp3",
                 ".wav": "audio/wav",
             }
-            media_bytes = temp_path.read_bytes()
+            media_bytes = await asyncio.to_thread(temp_path.read_bytes)
             try:
                 extracted_text = await voice_service.transcribe_audio(
                     media_bytes,
@@ -479,7 +496,8 @@ async def upload_document(
         )
 
         # Step 3: Split text according to legal hierarchy with Metadata Enrichment
-        chunks = text_splitter.split_document(
+        chunks = await asyncio.to_thread(
+            text_splitter.split_document,
             text=extracted_text,
             doc_id=doc_id,
             filename=file.filename,
@@ -521,7 +539,7 @@ async def upload_document(
 
         # Persist master copy of raw uploaded file only after extraction & indexing succeed
         try:
-            shutil.copy2(temp_path, _get_storage_dir() / f"{doc_id}{file_ext}")
+            await asyncio.to_thread(shutil.copy2, temp_path, _get_storage_dir() / f"{doc_id}{file_ext}")
         except Exception as copy_err:
             logger.warning("Failed to store copy of raw uploaded file: %s", copy_err)
 
@@ -565,8 +583,8 @@ async def upload_document(
         ) from exc
     finally:
         # Step 6: Clean up temporary file from disk
-        if temp_path and temp_path.exists():
-            delete_file(temp_path)
+        if temp_path:
+            await asyncio.to_thread(delete_file, temp_path)
 
 
 @router.post(
@@ -618,20 +636,10 @@ async def scan_camera_document(
         file_ext = temp_path.suffix.lower() or ".jpg"
 
         # Step 2: Image Preprocessing with Pillow (RGB, EXIF auto-rotation, Autocontrast)
-        try:
-            with Image.open(temp_path) as img:
-                img_rgb = img.convert("RGB")
-                img_transposed = ImageOps.exif_transpose(img_rgb) or img_rgb
-                img_contrast = ImageOps.autocontrast(img_transposed, cutoff=1)
-
-                processed_path = temp_path.with_name(f"proc_{temp_path.stem}.jpg")
-                img_contrast.save(processed_path, format="JPEG", quality=95)
-        except Exception as img_err:
-            logger.warning("Pillow camera image preprocessing warning (%s), falling back to raw image", img_err)
-            processed_path = temp_path
+        processed_path = await asyncio.to_thread(_preprocess_camera_image, temp_path)
 
         # Step 3: Run Vision OCR on enhanced image
-        extracted_text = ocr_service.extract_text_from_image(processed_path)
+        extracted_text = await ocr_service.extract_text_from_image_async(processed_path)
         extracted_text = extracted_text.strip()
         if not extracted_text:
             raise HTTPException(
@@ -642,7 +650,8 @@ async def scan_camera_document(
         logger.info("Camera document '%s' extracted (%d characters). Splitting into legal chunks...", file.filename, len(extracted_text))
 
         # Step 4: Split into legal chunks with enriched metadata
-        chunks = text_splitter.split_document(
+        chunks = await asyncio.to_thread(
+            text_splitter.split_document,
             text=extracted_text,
             doc_id=doc_id,
             filename=file.filename,
@@ -679,7 +688,7 @@ async def scan_camera_document(
             prompt_cache_manager.invalidate()
 
         try:
-            shutil.copy2(temp_path, _get_storage_dir() / f"{doc_id}{file_ext}")
+            await asyncio.to_thread(shutil.copy2, temp_path, _get_storage_dir() / f"{doc_id}{file_ext}")
         except Exception as copy_err:
             logger.warning("Failed to store copy of camera file: %s", copy_err)
         logger.info(
@@ -717,10 +726,10 @@ async def scan_camera_document(
             detail=safe_error_detail("Quá trình quét và xử lý ảnh chụp thất bại.", exc),
         ) from exc
     finally:
-        if temp_path and temp_path.exists():
-            delete_file(temp_path)
-        if processed_path and processed_path != temp_path and processed_path.exists():
-            delete_file(processed_path)
+        if temp_path:
+            await asyncio.to_thread(delete_file, temp_path)
+        if processed_path and processed_path != temp_path:
+            await asyncio.to_thread(delete_file, processed_path)
 
 
 @router.get(
@@ -886,16 +895,18 @@ async def get_document_detail(
             ext = target_file.suffix.lower()
             repaired_text = ""
             if ext in {".png", ".jpg", ".jpeg", ".webp"}:
-                repaired_text = ocr_service.extract_text_from_image(target_file)
+                repaired_text = await ocr_service.extract_text_from_image_async(target_file)
             elif ext == ".pdf":
-                repaired_text = ocr_service.extract_text_from_pdf(target_file)
+                repaired_text = await ocr_service.extract_text_from_pdf_async(target_file)
             elif ext in {".docx", ".doc"}:
-                repaired_text = ocr_service.extract_text_from_docx(target_file).get("text", "")
+                docx_res = await ocr_service.extract_text_from_docx_async(target_file)
+                repaired_text = docx_res.get("text", "")
             elif ext in {".txt", ".md", ".csv", ".json"}:
-                repaired_text = self_extract_textual_data(target_file, ext)
+                repaired_text = await asyncio.to_thread(self_extract_textual_data, target_file, ext)
 
             if repaired_text and repaired_text.strip():
-                repaired_chunks = text_splitter.split_document(
+                repaired_chunks = await asyncio.to_thread(
+                    text_splitter.split_document,
                     text=repaired_text.strip(),
                     doc_id=doc_id,
                     base_title=first_meta.get("title") or target_file.name,
@@ -1182,10 +1193,11 @@ async def restore_seed_endpoint(_: Dict[str, Any] = Depends(require_admin)) -> D
                     detail=f"Không tìm thấy tệp mẫu tại {sample_path}",
                 )
 
-            shutil.copy2(sample_path, storage_dir / f"{doc_id}.txt")
-            raw_text = sample_path.read_text(encoding="utf-8")
+            await asyncio.to_thread(shutil.copy2, sample_path, storage_dir / f"{doc_id}.txt")
+            raw_text = await asyncio.to_thread(sample_path.read_text, encoding="utf-8")
 
-            chunks = text_splitter.split_document(
+            chunks = await asyncio.to_thread(
+                text_splitter.split_document,
                 text=raw_text,
                 doc_id=doc_id,
                 filename=doc_filename,
@@ -1295,7 +1307,7 @@ async def delete_document(
         if storage_dir.exists():
             for item in storage_dir.iterdir():
                 if item.is_file() and item.stem == doc_id:
-                    delete_file(item)
+                    await asyncio.to_thread(delete_file, item)
 
         return {
             "status": "success",

@@ -784,18 +784,22 @@ class RAGPipeline:
                     ext = target_file.suffix.lower()
                     repaired_text = ""
                     if ext in {".png", ".jpg", ".jpeg", ".webp"}:
-                        repaired_text = ocr_service.extract_text_from_image(target_file)
+                        repaired_text = await ocr_service.extract_text_from_image_async(target_file)
                     elif ext == ".pdf":
-                        repaired_text = ocr_service.extract_text_from_pdf(target_file)
+                        repaired_text = await ocr_service.extract_text_from_pdf_async(target_file)
                     elif ext in {".docx", ".doc"}:
-                        repaired_text = ocr_service.extract_text_from_docx(target_file).get("text", "")
+                        docx_res = await ocr_service.extract_text_from_docx_async(target_file)
+                        repaired_text = docx_res.get("text", "")
                     elif ext in {".txt", ".md", ".csv", ".json"}:
-                        repaired_text = target_file.read_text(encoding="utf-8", errors="replace")
+                        repaired_text = await asyncio.to_thread(
+                            target_file.read_text, encoding="utf-8", errors="replace"
+                        )
 
                     if repaired_text and repaired_text.strip():
                         preserved_filename = existing_filename or target_file.name
                         preserved_title = existing_title or preserved_filename
-                        new_chunks = text_splitter.split_document(
+                        new_chunks = await asyncio.to_thread(
+                            text_splitter.split_document,
                             text=repaired_text.strip(),
                             doc_id=doc_id,
                             base_title=preserved_title,

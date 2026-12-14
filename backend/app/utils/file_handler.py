@@ -4,6 +4,7 @@ Supports ephemeral file buffering in backend/data_temp/ and permanent master sto
 in data_storage/ with comprehensive multimodal extension checking:
 .pdf, .docx, .doc, .xlsx, .csv, .txt, .md, .png, .jpg, .jpeg, .webp, .mp3, .wav, .mp4, .webm.
 """
+import asyncio
 import logging
 import os
 import re
@@ -78,6 +79,18 @@ def is_allowed_file(filename: str) -> bool:
     return suffix in ALLOWED_EXTENSIONS
 
 
+def _write_bytes_to_path(path: Path, data: bytes) -> None:
+    """Synchronously write binary bytes to disk (intended for asyncio.to_thread)."""
+    with open(path, "wb") as handle:
+        handle.write(data)
+
+
+def _unlink_if_exists(path: Path) -> None:
+    """Synchronously unlink a file if it exists (intended for asyncio.to_thread)."""
+    if path.exists():
+        path.unlink(missing_ok=True)
+
+
 async def save_temp_file(file: UploadFile, max_bytes: int = MAX_FILE_SIZE_BYTES) -> Path:
     """Save an incoming FastAPI UploadFile in chunks with a strict size limit (HTTP 413 on overflow)."""
     if not file.filename:
@@ -89,7 +102,7 @@ async def save_temp_file(file: UploadFile, max_bytes: int = MAX_FILE_SIZE_BYTES)
             f"Allowed extensions: {', '.join(sorted(ALLOWED_EXTENSIONS))}"
         )
 
-    target_dir = ensure_temp_dir()
+    target_dir = await asyncio.to_thread(ensure_temp_dir)
     clean_name = sanitize_filename(file.filename)
     unique_prefix = uuid.uuid4().hex[:8]
     safe_filename = f"{unique_prefix}_{clean_name}"
@@ -98,7 +111,8 @@ async def save_temp_file(file: UploadFile, max_bytes: int = MAX_FILE_SIZE_BYTES)
     total_bytes = 0
     chunk_size = 1024 * 1024
     try:
-        with open(file_path, "wb") as buffer:
+        buffer = await asyncio.to_thread(open, file_path, "wb")
+        try:
             while True:
                 chunk = await file.read(chunk_size)
                 if not chunk:
@@ -111,18 +125,18 @@ async def save_temp_file(file: UploadFile, max_bytes: int = MAX_FILE_SIZE_BYTES)
                         else status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                         detail=f"Dung lượng tệp vượt quá giới hạn tối đa ({max_bytes // (1024 * 1024)} MB).",
                     )
-                buffer.write(chunk)
+                await asyncio.to_thread(buffer.write, chunk)
+        finally:
+            await asyncio.to_thread(buffer.close)
 
         logger.info("Saved temporary file: %s (%d bytes)", file_path.name, total_bytes)
         return file_path
     except HTTPException:
-        if file_path.exists():
-            file_path.unlink(missing_ok=True)
+        await asyncio.to_thread(_unlink_if_exists, file_path)
         raise
     except Exception as exc:
         logger.error("Failed to save temporary file '%s': %s", file.filename, exc, exc_info=True)
-        if file_path.exists():
-            file_path.unlink(missing_ok=True)
+        await asyncio.to_thread(_unlink_if_exists, file_path)
         raise IOError(f"Could not persist temporary file: {exc}") from exc
     finally:
         await file.seek(0)
@@ -141,14 +155,13 @@ async def save_temp_bytes(content: bytes, filename: str) -> Path:
     if not is_allowed_file(filename):
         raise ValueError(f"File extension '{Path(filename).suffix}' is disallowed.")
 
-    target_dir = ensure_temp_dir()
+    target_dir = await asyncio.to_thread(ensure_temp_dir)
     clean_name = sanitize_filename(filename)
     unique_prefix = uuid.uuid4().hex[:8]
     safe_filename = f"{unique_prefix}_{clean_name}"
     file_path = target_dir / safe_filename
 
-    with open(file_path, "wb") as buffer:
-        buffer.write(content)
+    await asyncio.to_thread(_write_bytes_to_path, file_path, content)
     logger.info("Saved temporary bytes to: %s (%d bytes)", file_path.name, len(content))
     return file_path
 
@@ -170,7 +183,7 @@ async def save_storage_file(
     Returns:
         Path: Path to the permanently stored file.
     """
-    target_dir = ensure_storage_dir()
+    target_dir = await asyncio.to_thread(ensure_storage_dir)
     clean_name = sanitize_filename(filename)
 
     if doc_id:
@@ -184,19 +197,17 @@ async def save_storage_file(
     try:
         if isinstance(file_or_bytes, UploadFile):
             content = await file_or_bytes.read()
-            with open(dest_path, "wb") as f:
-                f.write(content)
+            await asyncio.to_thread(_write_bytes_to_path, dest_path, content)
             await file_or_bytes.seek(0)
         else:
-            with open(dest_path, "wb") as f:
-                f.write(file_or_bytes)
+            await asyncio.to_thread(_write_bytes_to_path, dest_path, file_or_bytes)
 
-        logger.info("Persisted master storage file: %s (%d bytes)", dest_path.name, dest_path.stat().st_size)
+        size_bytes = await asyncio.to_thread(lambda p: p.stat().st_size, dest_path)
+        logger.info("Persisted master storage file: %s (%d bytes)", dest_path.name, size_bytes)
         return dest_path
     except Exception as exc:
         logger.error("Failed to save master storage file '%s': %s", filename, exc, exc_info=True)
-        if dest_path.exists():
-            dest_path.unlink(missing_ok=True)
+        await asyncio.to_thread(_unlink_if_exists, dest_path)
         raise IOError(f"Could not persist storage file: {exc}") from exc
 
 

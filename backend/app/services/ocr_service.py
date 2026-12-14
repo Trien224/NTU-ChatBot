@@ -5,9 +5,11 @@ Implements a resilient 2-tier image OCR pipeline (plus PyPDF/python-docx native 
 - Tier 2: Local offline RapidOCR (rapidocr_onnxruntime) for scanned images and document scans
 - Tier 3: Gemini Vision API fallback for complex documents, screenshots, and handwritten forms
 """
+import asyncio
 import concurrent.futures
 import io
 import re
+import threading
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -26,15 +28,18 @@ class OCRService:
 
     def __init__(self) -> None:
         self._local_engine = None
+        self._engine_lock: threading.Lock = threading.Lock()
 
     def _get_local_engine(self) -> Any:
-        """Lazy initialization of RapidOCR engine."""
+        """Lazy initialization of RapidOCR engine with thread-safe double-checked locking."""
         if self._local_engine is None:
-            try:
-                from rapidocr_onnxruntime import RapidOCR
-                self._local_engine = RapidOCR()
-            except Exception as e:
-                logger.warning("Could not initialize RapidOCR engine: %s", e)
+            with self._engine_lock:
+                if self._local_engine is None:
+                    try:
+                        from rapidocr_onnxruntime import RapidOCR
+                        self._local_engine = RapidOCR()
+                    except Exception as e:
+                        logger.warning("Could not initialize RapidOCR engine: %s", e)
         return self._local_engine
 
     # =========================================================================
@@ -641,6 +646,30 @@ class OCRService:
         else:
             logger.warning("Unrecognized file format '%s' for OCR pipeline", suffix)
             return {"text": "", "outline": [], "tables_count": 0, "images_count": 0}
+
+    async def preprocess_image_bytes_async(self, image_input: Union[Path, str, bytes]) -> bytes:
+        """Offload CPU-heavy Pillow image preprocessing to a worker thread."""
+        return await asyncio.to_thread(self.preprocess_image_bytes, image_input)
+
+    async def extract_text_from_image_async(self, image_path: Path) -> str:
+        """Offload image OCR extraction to a worker thread."""
+        return await asyncio.to_thread(self.extract_text_from_image, image_path)
+
+    async def extract_text_from_image_bytes_async(self, image_bytes: bytes, label: str = "inline_image") -> str:
+        """Offload inline image-bytes OCR extraction to a worker thread."""
+        return await asyncio.to_thread(self.extract_text_from_image_bytes, image_bytes, label)
+
+    async def extract_text_from_pdf_async(self, file_path: Path) -> str:
+        """Offload PDF text extraction and fallback OCR to a worker thread."""
+        return await asyncio.to_thread(self.extract_text_from_pdf, file_path)
+
+    async def extract_text_from_docx_async(self, file_path: Path) -> Dict[str, Any]:
+        """Offload DOCX parsing and embedded image OCR to a worker thread."""
+        return await asyncio.to_thread(self.extract_text_from_docx, file_path)
+
+    async def extract_document_async(self, file_path: Path) -> Dict[str, Any]:
+        """Offload unified synchronous document extraction to a worker thread."""
+        return await asyncio.to_thread(self.extract_document, file_path)
 
 
 # Singleton OCR service instance
