@@ -397,6 +397,69 @@ def verify_admin_pin(input_pin: str) -> None:
         )
 
 
+def _sign_hmac_token(payload: Dict[str, Any], secret: str) -> str:
+    """Serialize payload as canonical JSON and sign it with HMAC-SHA256."""
+    payload_bytes = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(payload_bytes).decode("ascii").rstrip("=")
+    sig = hmac.new(secret.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).digest()
+    sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"{payload_b64}.{sig_b64}"
+
+
+def _verify_hmac_token(
+    token: str,
+    secret: str,
+    expected_role: str,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Verify an HMAC-SHA256 signed token, returning (payload, error_code)."""
+    if not token or not isinstance(token, str) or "." not in token:
+        return None, "missing_or_malformed"
+
+    parts = token.strip().split(".")
+    if len(parts) != 2:
+        return None, "bad_format"
+    payload_b64, sig_b64 = parts
+    if not payload_b64 or not sig_b64:
+        return None, "bad_format"
+
+    expected_sig = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("utf-8"),
+        hashlib.sha256,
+    ).digest()
+    expected_b64 = base64.urlsafe_b64encode(expected_sig).decode("ascii").rstrip("=")
+    if not hmac.compare_digest(sig_b64.encode("utf-8"), expected_b64.encode("ascii")):
+        return None, "invalid_signature"
+
+    try:
+        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        return None, "decode_error"
+
+    if not isinstance(payload, dict):
+        return None, "decode_error"
+
+    if payload.get("role") != expected_role:
+        return None, "wrong_role"
+
+    exp = payload.get("exp", 0)
+    if not isinstance(exp, (int, float)) or exp <= int(time.time()):
+        return None, "expired"
+
+    return payload, None
+
+
+_ADMIN_TOKEN_ERROR_DETAILS: Dict[str, str] = {
+    "missing_or_malformed": "Phiên đăng nhập Giáo vụ không hợp lệ hoặc đã hết hạn.",
+    "bad_format": "Định dạng token Giáo vụ không hợp lệ.",
+    "invalid_signature": "Chữ ký token Giáo vụ không hợp lệ.",
+    "decode_error": "Không thể giải mã token Giáo vụ.",
+    "wrong_role": "Token không có quyền Giáo vụ.",
+    "expired": "Phiên đăng nhập Giáo vụ đã hết hạn.",
+}
+
+
 def create_admin_token(expire_hours: Optional[int] = None) -> Tuple[str, int]:
     """Create an HMAC-SHA256 signed token for an authenticated Admin session."""
     hours = expire_hours or int(getattr(settings, "ADMIN_TOKEN_EXPIRE_HOURS", 12) or 12)
@@ -408,77 +471,51 @@ def create_admin_token(expire_hours: Optional[int] = None) -> Tuple[str, int]:
         "iat": now,
         "exp": now + ttl_seconds,
     }
-    payload_bytes = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    payload_b64 = base64.urlsafe_b64encode(payload_bytes).decode("ascii").rstrip("=")
-
-    secret = get_admin_token_secret().encode("utf-8")
-    sig = hmac.new(secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
-    sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
-    return f"{payload_b64}.{sig_b64}", ttl_seconds
+    return _sign_hmac_token(payload, get_admin_token_secret()), ttl_seconds
 
 
 def verify_admin_token(token: str) -> Dict[str, Any]:
     """Verify an HMAC-SHA256 Admin token and return its decoded payload."""
-    if not token or "." not in token:
+    payload, error_code = _verify_hmac_token(
+        token=token,
+        secret=get_admin_token_secret(),
+        expected_role="admin",
+    )
+    if payload is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Phiên đăng nhập Giáo vụ không hợp lệ hoặc đã hết hạn.",
+            detail=_ADMIN_TOKEN_ERROR_DETAILS.get(
+                error_code or "missing_or_malformed",
+                "Phiên đăng nhập Giáo vụ không hợp lệ hoặc đã hết hạn.",
+            ),
         )
-
-    parts = token.split(".")
-    if len(parts) != 2:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Định dạng token Giáo vụ không hợp lệ.",
-        )
-    payload_b64, sig_b64 = parts
-
-    secret = get_admin_token_secret().encode("utf-8")
-    expected_sig = hmac.new(secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
-    expected_b64 = base64.urlsafe_b64encode(expected_sig).decode("ascii").rstrip("=")
-
-    if not hmac.compare_digest(sig_b64, expected_b64):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Chữ ký token Giáo vụ không hợp lệ.",
-        )
-
-    try:
-        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Không thể giải mã token Giáo vụ.",
-        ) from exc
-
-    if payload.get("role") != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Token không có quyền Giáo vụ.",
-        )
-
-    exp = payload.get("exp", 0)
-    if not isinstance(exp, (int, float)) or exp <= int(time.time()):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Phiên đăng nhập Giáo vụ đã hết hạn.",
-        )
-
     return payload
 
 
-def extract_admin_token(request: Request) -> Optional[str]:
-    """Extract Admin token from Authorization Bearer header or HttpOnly cookie."""
+def _extract_bearer_token(request: Request) -> Optional[str]:
+    """Return raw Bearer token string from Authorization header if present."""
     auth_header = request.headers.get("Authorization", "")
     if auth_header.lower().startswith("bearer "):
         bearer_token = auth_header[7:].strip()
         if bearer_token:
             return bearer_token
-    cookie_token = request.cookies.get(ADMIN_COOKIE_NAME)
+    return None
+
+
+def _extract_token(request: Request, cookie_name: str) -> Optional[str]:
+    """Extract a token from Authorization Bearer header or the given HttpOnly cookie."""
+    bearer_token = _extract_bearer_token(request)
+    if bearer_token:
+        return bearer_token
+    cookie_token = request.cookies.get(cookie_name)
     if cookie_token and cookie_token.strip():
         return cookie_token.strip()
     return None
+
+
+def extract_admin_token(request: Request) -> Optional[str]:
+    """Extract Admin token from Authorization Bearer header or HttpOnly cookie."""
+    return _extract_token(request, ADMIN_COOKIE_NAME)
 
 
 def require_admin(request: Request) -> Dict[str, Any]:
@@ -570,48 +607,21 @@ def create_student_token(student_id: str, expire_hours: Optional[int] = None) ->
         "iat": now,
         "exp": now + ttl_seconds,
     }
-    payload_bytes = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    payload_b64 = base64.urlsafe_b64encode(payload_bytes).decode("ascii").rstrip("=")
-
-    secret = get_student_token_secret().encode("utf-8")
-    sig = hmac.new(secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
-    sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
-    return f"{payload_b64}.{sig_b64}"
+    return _sign_hmac_token(payload, get_student_token_secret())
 
 
 def verify_student_token(token: str) -> Optional[Dict[str, Any]]:
     """Verify an HMAC-SHA256 Student token; returns payload dict or None if invalid/expired."""
-    if not token or not isinstance(token, str) or "." not in token:
-        return None
-
-    parts = token.strip().split(".")
-    if len(parts) != 2:
-        return None
-    payload_b64, sig_b64 = parts
-    if not payload_b64 or not sig_b64:
-        return None
-
-    secret = get_student_token_secret().encode("utf-8")
-    expected_sig = hmac.new(secret, payload_b64.encode("ascii"), hashlib.sha256).digest()
-    expected_b64 = base64.urlsafe_b64encode(expected_sig).decode("ascii").rstrip("=")
-    if not hmac.compare_digest(sig_b64, expected_b64):
-        return None
-
-    try:
-        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-    except Exception:
-        return None
-
-    if not isinstance(payload, dict) or payload.get("role") != "student":
+    payload, _ = _verify_hmac_token(
+        token=token,
+        secret=get_student_token_secret(),
+        expected_role="student",
+    )
+    if payload is None:
         return None
 
     sub = payload.get("sub")
     if not isinstance(sub, str) or not sub.strip():
-        return None
-
-    exp = payload.get("exp", 0)
-    if not isinstance(exp, (int, float)) or exp <= int(time.time()):
         return None
 
     payload["sub"] = sub.strip()
@@ -620,15 +630,7 @@ def verify_student_token(token: str) -> Optional[Dict[str, Any]]:
 
 def extract_student_token(request: Request) -> Optional[str]:
     """Extract Student signed token from Authorization Bearer header or HttpOnly cookie."""
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.lower().startswith("bearer "):
-        bearer_token = auth_header[7:].strip()
-        if bearer_token:
-            return bearer_token
-    cookie_token = request.cookies.get(STUDENT_COOKIE_NAME)
-    if cookie_token and cookie_token.strip():
-        return cookie_token.strip()
-    return None
+    return _extract_token(request, STUDENT_COOKIE_NAME)
 
 
 def get_current_student(request: Request) -> Dict[str, Any]:
@@ -650,16 +652,6 @@ def get_current_student(request: Request) -> Dict[str, Any]:
             detail="Yêu cầu đăng nhập sinh viên bằng token hợp lệ.",
         )
     return payload
-
-
-def _extract_bearer_token(request: Request) -> Optional[str]:
-    """Return raw Bearer token string from Authorization header if present."""
-    auth_header = request.headers.get("Authorization", "")
-    if auth_header.lower().startswith("bearer "):
-        bearer_token = auth_header[7:].strip()
-        if bearer_token:
-            return bearer_token
-    return None
 
 
 def _try_verify_admin_token(token: str) -> Optional[Dict[str, Any]]:

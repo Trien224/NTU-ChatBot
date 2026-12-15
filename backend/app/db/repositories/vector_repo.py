@@ -10,7 +10,7 @@ import asyncio
 import logging
 import math
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from motor.motor_asyncio import AsyncIOMotorCollection
 from app.core.config import settings
 from app.db.mongodb import get_database
@@ -37,6 +37,35 @@ DOMAIN_PHRASES = (
     "thư viện số", "dlib", "tài nguyên học liệu", "học liệu điện tử", "mượn sách",
     "liêm chính học thuật", "đạo văn", "thực tập tốt nghiệp",
 )
+
+_DOC_GROUP_PIPELINE: List[Dict[str, Any]] = [
+    {
+        "$group": {
+            "_id": "$metadata.doc_id",
+            "filename": {"$first": "$metadata.filename"},
+            "title": {"$first": "$metadata.title"},
+            "created_at": {"$first": "$metadata.created_at"},
+            "total_chunks": {"$sum": 1},
+            "student_id": {"$first": "$metadata.student_id"},
+            "scope": {"$first": "$metadata.scope"},
+            "category": {"$first": "$metadata.category"},
+        }
+    },
+    {"$sort": {"created_at": -1}},
+    {
+        "$project": {
+            "_id": 0,
+            "doc_id": "$_id",
+            "filename": 1,
+            "title": 1,
+            "created_at": 1,
+            "total_chunks": 1,
+            "student_id": 1,
+            "scope": 1,
+            "category": 1,
+        }
+    },
+]
 
 
 def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:
@@ -539,6 +568,112 @@ class VectorRepository:
 
         return results
 
+    async def list_official_documents(self, limit: int = 200) -> List[Dict[str, Any]]:
+        """List unique official regulation documents grouped from document_chunks."""
+        cursor = self.collection.aggregate(_DOC_GROUP_PIPELINE)
+        return await cursor.to_list(length=limit)
+
+    async def list_student_documents(
+        self,
+        student_id: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """List unique student-uploaded documents grouped from student_chunks."""
+        pipeline: List[Dict[str, Any]] = []
+        clean_sid = student_id.strip() if isinstance(student_id, str) and student_id.strip() else None
+        if clean_sid:
+            pipeline.append({"$match": {"metadata.student_id": clean_sid}})
+        pipeline.extend(_DOC_GROUP_PIPELINE)
+        cursor = self.student_collection.aggregate(pipeline)
+        return await cursor.to_list(length=limit)
+
+    async def list_documents(
+        self,
+        scope: Optional[str] = None,
+        student_id: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """List grouped document metadata across official, student, or both scopes."""
+        clean_scope = scope.strip().lower() if isinstance(scope, str) and scope.strip() else "all"
+        if clean_scope == "official":
+            return await self.list_official_documents(limit=limit)
+        if clean_scope == "student":
+            return await self.list_student_documents(student_id=student_id, limit=limit)
+        official_docs, student_docs = await asyncio.gather(
+            self.list_official_documents(limit=limit),
+            self.list_student_documents(student_id=student_id, limit=limit),
+        )
+        return official_docs + student_docs
+
+    async def get_document_chunks(
+        self,
+        doc_id: str,
+        scope: Optional[str] = None,
+        limit: int = 500,
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        """Fetch ordered chunks for a doc_id from official or student collections."""
+        clean_scope = scope.strip().lower() if isinstance(scope, str) and scope.strip() else None
+        proj = {"_id": 0, "text": 1, "metadata": 1}
+
+        if clean_scope == "student":
+            cursor = self.student_collection.find({"metadata.doc_id": doc_id}, proj).sort("metadata.chunk_index", 1)
+            return "student", await cursor.to_list(length=limit)
+
+        cursor_official = self.collection.find({"metadata.doc_id": doc_id}, proj).sort("metadata.chunk_index", 1)
+        chunks = await cursor_official.to_list(length=limit)
+        if chunks or clean_scope == "official":
+            return "official", chunks
+
+        cursor_student = self.student_collection.find({"metadata.doc_id": doc_id}, proj).sort("metadata.chunk_index", 1)
+        student_chunks = await cursor_student.to_list(length=limit)
+        if student_chunks:
+            return "student", student_chunks
+        return "official", []
+
+    async def find_document_scope_and_owner(self, doc_id: str) -> Tuple[Optional[str], Optional[str]]:
+        """Resolve whether doc_id lives in official or student collection, plus owner student_id."""
+        official_existing = await self.collection.find_one({"metadata.doc_id": doc_id}, {"_id": 1})
+        if official_existing:
+            return "official", None
+
+        student_existing = await self.student_collection.find_one(
+            {"metadata.doc_id": doc_id},
+            {"_id": 0, "metadata.student_id": 1},
+        )
+        if student_existing:
+            owner_sid = (student_existing.get("metadata", {}).get("student_id") or "").strip() or None
+            return "student", owner_sid
+        return None, None
+
+    async def update_document_title(self, doc_id: str, new_title: str, scope: str) -> int:
+        """Update document display title in MongoDB chunks and propagate metadata."""
+        target_coll = self.student_collection if scope == "student" else self.collection
+        result = await target_coll.update_many(
+            {"metadata.doc_id": doc_id},
+            {"$set": {"metadata.title": new_title}},
+        )
+        await self.sync_title_metadata(doc_id, new_title, scope=scope)
+        return int(result.modified_count)
+
+    async def delete_document_by_scope(self, doc_id: str, scope: str) -> int:
+        """Delete document chunks in MongoDB for the resolved scope and clean external vectors."""
+        target_coll = self.student_collection if scope == "student" else self.collection
+        res_del = await target_coll.delete_many({"metadata.doc_id": doc_id})
+        await self.delete_vectors_by_doc_id(doc_id, scope=scope)
+        return int(res_del.deleted_count)
+
+    async def replace_document_chunks(
+        self,
+        doc_id: str,
+        chunk_documents: List[Dict[str, Any]],
+        scope: str,
+    ) -> int:
+        """Atomically replace existing chunks and vectors for doc_id within the given scope."""
+        target_coll = self.student_collection if scope == "student" else self.collection
+        await target_coll.delete_many({"metadata.doc_id": doc_id})
+        await self.delete_vectors_by_doc_id(doc_id, scope=scope)
+        return await self.insert_chunks(chunk_documents, scope=scope)
+
     async def delete_by_doc_id(self, doc_id: str) -> int:
         """Delete all chunks belonging to a specific document identifier from both collections.
 
@@ -620,6 +755,69 @@ class RoutingVectorRepository:
             active_doc_ids=active_doc_ids,
             limit_chunks=limit_chunks,
         )
+
+    async def list_official_documents(self, limit: int = 200) -> List[Dict[str, Any]]:
+        """List official documents directly from MongoDB Source of Truth."""
+        return await self._mongo_repo.list_official_documents(limit=limit)
+
+    async def list_student_documents(
+        self,
+        student_id: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """List student documents directly from MongoDB Source of Truth."""
+        return await self._mongo_repo.list_student_documents(student_id=student_id, limit=limit)
+
+    async def list_documents(
+        self,
+        scope: Optional[str] = None,
+        student_id: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """List grouped document metadata from MongoDB Source of Truth."""
+        return await self._mongo_repo.list_documents(scope=scope, student_id=student_id, limit=limit)
+
+    async def get_document_chunks(
+        self,
+        doc_id: str,
+        scope: Optional[str] = None,
+        limit: int = 500,
+    ) -> Tuple[str, List[Dict[str, Any]]]:
+        """Read ordered document chunks directly from MongoDB Source of Truth."""
+        return await self._mongo_repo.get_document_chunks(doc_id=doc_id, scope=scope, limit=limit)
+
+    async def find_document_scope_and_owner(self, doc_id: str) -> Tuple[Optional[str], Optional[str]]:
+        """Resolve document collection scope and owner MSSV from MongoDB Source of Truth."""
+        return await self._mongo_repo.find_document_scope_and_owner(doc_id)
+
+    async def update_document_title(self, doc_id: str, new_title: str, scope: str) -> int:
+        """Update document title in MongoDB and sync external vector store metadata."""
+        target_coll = self._mongo_repo.student_collection if scope == "student" else self._mongo_repo.collection
+        result = await target_coll.update_many(
+            {"metadata.doc_id": doc_id},
+            {"$set": {"metadata.title": new_title}},
+        )
+        await self.active_repo.sync_title_metadata(doc_id, new_title, scope=scope)
+        return int(result.modified_count)
+
+    async def delete_document_by_scope(self, doc_id: str, scope: str) -> int:
+        """Delete chunks from MongoDB for a scope and remove external vector entries."""
+        target_coll = self._mongo_repo.student_collection if scope == "student" else self._mongo_repo.collection
+        res_del = await target_coll.delete_many({"metadata.doc_id": doc_id})
+        await self.active_repo.delete_vectors_by_doc_id(doc_id, scope=scope)
+        return int(res_del.deleted_count)
+
+    async def replace_document_chunks(
+        self,
+        doc_id: str,
+        chunk_documents: List[Dict[str, Any]],
+        scope: str,
+    ) -> int:
+        """Replace MongoDB chunks and re-index vectors via active backend."""
+        target_coll = self._mongo_repo.student_collection if scope == "student" else self._mongo_repo.collection
+        await target_coll.delete_many({"metadata.doc_id": doc_id})
+        await self.active_repo.delete_vectors_by_doc_id(doc_id, scope=scope)
+        return await self.active_repo.insert_chunks(chunk_documents, scope=scope)
 
     async def insert_chunks(self, chunks: List[Dict[str, Any]], scope: str = "official") -> int:
         """Insert chunks into MongoDB and dual-write vectors if Qdrant backend is active."""

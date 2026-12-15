@@ -8,7 +8,7 @@ from google.genai import types
 
 from app.core.config import settings
 from app.core.logging import get_logger
-from app.services.agent.guardrails import sanitize_output
+from app.services.agent.security.guardrails import sanitize_output
 from app.services.agent.router import RouteDecision
 from app.services.agent.tools.registry import get_gemini_tools
 

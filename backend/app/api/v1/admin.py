@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.core.logging import get_logger
 from app.core.security import require_admin
 from app.core.telemetry import read_grouped_traces
-from app.db.repositories.chat_repo import chat_repo
+from app.db.repositories.admin_repo import admin_repo
 from app.models.chat_model import HitlDecisionRequest
 
 logger = get_logger(__name__)
@@ -50,7 +50,7 @@ async def list_admin_approvals(
     _: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """List HITL academic approval requests stored in system_configs."""
-    return await chat_repo.list_hitl_requests(status_filter=status_filter, limit=limit)
+    return await admin_repo.list_hitl_requests(status_filter=status_filter, limit=limit)
 
 
 @router.post(
@@ -65,7 +65,7 @@ async def decide_admin_approval(
 ) -> Dict[str, Any]:
     """Approve or reject a pending HITL approval request (finalized requests are immutable)."""
     reviewer = str(admin_payload.get("sub") or "ntu_admin")
-    outcome, doc = await chat_repo.decide_hitl_request(
+    outcome, doc = await admin_repo.decide_hitl_request(
         request_id=request_id,
         decision=payload.decision,
         reviewed_by=reviewer,

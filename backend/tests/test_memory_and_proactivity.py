@@ -16,7 +16,7 @@ if str(BACKEND_DIR) not in sys.path:
 from app.core.config import settings  # noqa: E402
 from app.core.key_manager import key_manager  # noqa: E402
 from app.db.repositories.chat_repo import chat_repo  # noqa: E402
-from app.services.agent.guardrails import sanitize_output, wrap_student_memory  # noqa: E402
+from app.services.agent.security.guardrails import sanitize_output, wrap_student_memory  # noqa: E402
 from app.services.agent.memory import (  # noqa: E402
     MAX_MEMORY_SERIALIZED_CHARS,
     enforce_memory_profile_budget,

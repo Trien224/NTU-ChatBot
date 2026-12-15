@@ -244,6 +244,10 @@ def setup_local_mongodb():
                 "warning_gpa_next": 1.00,
                 "warning_max_f_credits": 24,
             },
+            "datn_deadline": "2026-12-28",
+            "datn_warn_days": 30,
+            "gpa_warning_threshold": 2.00,
+            "gpa_datn_min": 2.00,
             "updated_at": datetime.now(timezone.utc),
         }
         configs_coll.insert_one(default_cfg)

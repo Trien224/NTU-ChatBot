@@ -36,8 +36,8 @@ rag_pipeline_module = sys.modules["app.services.rag.rag_pipeline"]
 
 
 def _guardrails_mod() -> Any:
-    """Import app.services.agent.guardrails on demand."""
-    import app.services.agent.guardrails as mod
+    """Import app.services.agent.security.guardrails on demand."""
+    import app.services.agent.security.guardrails as mod
 
     return mod
 

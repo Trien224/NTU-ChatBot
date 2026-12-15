@@ -21,7 +21,13 @@
   <script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.7/dist/purify.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/Flip.min.js" defer></script>
-  <script type="module" src="/js/main.js"></script>
+  <script src="/js/api.js" defer></script>
+  <script src="/js/motion.js" defer></script>
+  <script src="/js/chat/state.js" defer></script>
+  <script src="/js/chat/sessions.js" defer></script>
+  <script src="/js/chat/memory_alerts.js" defer></script>
+  <script src="/js/chat/attachments.js" defer></script>
+  <script src="/js/main.js" defer></script>
 </head>
 <body>
   <div id="app-shell" class="app-shell">
@@ -378,6 +384,7 @@
                 type="button"
                 title="Gửi câu hỏi (Enter)"
                 aria-label="Gửi câu hỏi"
+                disabled
               >
                 <svg id="icon-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <line x1="12" y1="19" x2="12" y2="5" />
@@ -558,10 +565,10 @@
         <div class="gpa-inputs-strip" style="margin-top:14px;">
           <label class="gpa-drl-field" for="gpa-drl-input">
             <span>Điểm rèn luyện (ĐRL):</span>
-            <input id="gpa-drl-input" class="form-input mono-num" type="number" min="0" max="100" value="85" />
+            <input id="gpa-drl-input" name="gpa_drl" class="form-input mono-num" type="number" min="0" max="100" value="85" autocomplete="off" />
           </label>
-          <label class="form-check">
-            <input id="gpa-sem1-check" type="checkbox" />
+          <label class="form-check" for="gpa-sem1-check">
+            <input id="gpa-sem1-check" name="gpa_sem1" type="checkbox" />
             <span>Đang xét Học kỳ 1 năm nhất</span>
           </label>
         </div>

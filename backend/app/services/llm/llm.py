@@ -8,7 +8,7 @@ from app.core.key_manager import is_valid_gemini_key, key_manager
 from app.core.logging import get_logger, log_latency, request_id_ctx
 from app.core.telemetry import record_llm_usage
 from app.models.chat_model import AgentStructuredResponse, ChatMessage
-from app.services.agent.guardrails import strip_internal_xml_tags
+from app.services.agent.security.guardrails import strip_internal_xml_tags
 from app.services.agent.prompt_cache import prompt_cache_manager
 from app.services.agent.router import detect_pronoun_pair
 from app.services.agent.tools import ToolContext, dispatch_tool, get_gemini_tools

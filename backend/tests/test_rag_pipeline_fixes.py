@@ -920,8 +920,8 @@ def test_aq_gemini_key_redacted_by_guardrails_and_logging() -> None:
     import copy
     from app.core.logging import REDACTED_VALUE as LOG_REDACTED
     from app.core.logging import _sanitize_meta, _sanitize_string
-    from app.services.agent.guardrails import REDACTED_VALUE as GUARD_REDACTED
-    from app.services.agent.guardrails import sanitize_output
+    from app.services.agent.security.guardrails import REDACTED_VALUE as GUARD_REDACTED
+    from app.services.agent.security.guardrails import sanitize_output
 
     secret_aq_1 = "AQ.Ab8RN6L_secretKey_1234567890_xyz"
     secret_aq_2 = "AQ.Zz9PQ2M_secondSecret_abcdef987654"

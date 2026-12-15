@@ -73,8 +73,17 @@ class TestGitAndSyncSecurity:
         ), "No .env or .env.* secret file may be collected"
         assert "backend/.env.example" in collected, ".env.example should remain documented"
 
-    def test_config_and_env_example_standardized(self) -> None:
-        assert settings.LLM_MODEL == "gemini-2.5-flash"
+    def test_config_and_env_example_standardized(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from app.core.config import Settings
+
+        for env_key in ("LLM_MODEL", "LLM_FAST_MODEL", "LLM_STRONG_MODEL", "EMBEDDING_MODEL"):
+            monkeypatch.delenv(env_key, raising=False)
+        default_settings = Settings(_env_file=None)
+
+        assert default_settings.LLM_MODEL == "gemini-3.8-flash"
+        assert default_settings.LLM_STRONG_MODEL == "gemini-3.8-flash"
+        assert default_settings.LLM_FAST_MODEL == "gemini-3.5-flash-lite"
+        assert default_settings.EMBEDDING_MODEL == "gemini-embedding-001"
         assert settings.EMBEDDING_MODEL == "gemini-embedding-001"
         assert hasattr(settings, "ADMIN_PIN")
         assert hasattr(settings, "ADMIN_TOKEN_SECRET")
@@ -93,7 +102,8 @@ class TestGitAndSyncSecurity:
             assert key in env_example, f"{key} missing from backend/.env.example"
         assert "text-embedding-004" not in env_example
         assert "gemini-embedding-001" in env_example
-        assert "gemini-2.5-flash" in env_example
+        assert "gemini-3.8-flash" in env_example
+        assert "gemini-3.5-flash-lite" in env_example
 
 
 # ==============================================================================

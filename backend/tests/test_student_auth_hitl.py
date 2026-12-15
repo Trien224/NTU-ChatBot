@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from google.genai import types
 
@@ -23,12 +24,14 @@ from app.core.key_manager import key_manager  # noqa: E402
 from app.core.security import (  # noqa: E402
     ADMIN_COOKIE_NAME,
     STUDENT_COOKIE_NAME,
+    SlidingWindowRateLimiter,
     create_admin_token,
     create_student_token,
     get_admin_token_secret,
     get_cors_allowed_origins,
     get_student_token_secret,
     resolve_student_or_admin,
+    verify_admin_token,
     verify_student_pin,
     verify_student_token,
 )
@@ -1022,3 +1025,33 @@ class TestSecurityHardeningRegression:
         )
         assert opt_student_bad.status_code == 200
         assert opt_student_bad.json()["authenticated"] is False
+
+
+class TestAuthRateLimiterAndHmacDeduplication:
+    def test_auth_reuses_shared_sliding_window_rate_limiter(self) -> None:
+        import app.api.v1.auth as auth_module
+
+        assert isinstance(login_rate_limiter, SlidingWindowRateLimiter)
+        assert not hasattr(auth_module, "SlidingWindowLoginRateLimiter")
+
+    def test_shared_hmac_helpers_preserve_separate_secrets_and_role_isolation(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(settings, "ADMIN_TOKEN_SECRET", "admin_secret_at_least_32_bytes_key", raising=False)
+        monkeypatch.setattr(settings, "STUDENT_TOKEN_SECRET", "student_secret_distinct_32bytes", raising=False)
+
+        admin_tok, ttl = create_admin_token()
+        assert ttl >= 60
+        student_tok = create_student_token("22110099")
+
+        admin_payload = verify_admin_token(admin_tok)
+        assert admin_payload["role"] == "admin" and admin_payload["sub"] == "ntu_admin"
+        student_payload = verify_student_token(student_tok)
+        assert student_payload is not None and student_payload["sub"] == "22110099"
+
+        # Cross-role and cross-secret rejection remains Fail-Closed
+        assert verify_student_token(admin_tok) is None
+        with pytest.raises(HTTPException) as exc_info:
+            verify_admin_token(student_tok)
+        assert exc_info.value.status_code == 401

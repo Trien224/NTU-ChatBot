@@ -307,6 +307,12 @@ class TestSafeErrorDetailAndImportJsonHardening:
         class _BoomVectorRepo:
             collection = _BoomColl()
 
+            async def list_official_documents(self, *args: Any, **kwargs: Any) -> Any:
+                raise secret_err
+
+            async def list_documents(self, *args: Any, **kwargs: Any) -> Any:
+                raise secret_err
+
         import app.api.v1.document as doc_api_mod
 
         monkeypatch.setattr(doc_api_mod, "vector_repo", _BoomVectorRepo())
@@ -415,3 +421,35 @@ class TestRepoSyncAllowlist:
         assert not any(".vpp" in path or ".bak_" in path for path in collected)
         assert ".gitignore" in collected
         assert "backend/.env" not in collected
+
+    def test_compact_export_excludes_tests_samples_diagrams_and_gitkeep(self) -> None:
+        gitignore_lines = {
+            line.strip()
+            for line in (PROJECT_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        }
+        assert "allcode_compact.txt" in gitignore_lines
+        assert "map_compact.txt" in gitignore_lines
+
+        script_path = PROJECT_ROOT / "scripts" / "dev" / "update_map_and_allcode.py"
+        spec = importlib.util.spec_from_file_location("update_map_and_allcode_compact", script_path)
+        assert spec and spec.loader
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        assert "map_compact.txt" in mod.IGNORED_FILES
+        assert "allcode_compact.txt" in mod.IGNORED_FILES
+
+        full_files = mod.collect_project_files()
+        compact_files = mod.collect_project_files(compact=True)
+
+        assert len(compact_files) < len(full_files)
+        assert "backend/app/main.py" in compact_files
+        assert "README.md" in compact_files
+        assert "backend/.env" not in compact_files
+        assert "map_compact.txt" not in compact_files
+        assert "allcode_compact.txt" not in compact_files
+        assert not any(p.startswith("backend/tests/") for p in compact_files)
+        assert not any(p.startswith("backend/data_sample/") for p in compact_files)
+        assert not any(p.startswith("docs/diagrams/") for p in compact_files)
+        assert not any(p.endswith(".gitkeep") for p in compact_files)

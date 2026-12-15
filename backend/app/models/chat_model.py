@@ -375,7 +375,7 @@ class GpaConfigModel(BaseModel):
     grade_scale: List[GradeScaleItem] = Field(default_factory=list, description="Danh sách quy đổi thang điểm")
     scholarship_rules: ScholarshipRules = Field(default_factory=ScholarshipRules, description="Quy chế học bổng và cảnh báo")
     datn_deadline: Optional[str] = Field(
-        default="2026-06-15",
+        default="2026-12-28",
         description="Hạn nộp Đồ án Tốt nghiệp (YYYY-MM-DD, để trống nếu tắt nhắc hạn)",
     )
     datn_warn_days: int = Field(

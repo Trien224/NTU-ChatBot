@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.core.logging import get_logger, log_latency, request_id_ctx
 from app.core.telemetry import set_turn_attribute
 from app.models.chat_model import ChatResponse
-from app.services.agent.guardrails import (
+from app.services.agent.security.guardrails import (
     check_input,
     parse_and_validate_structured_output,
     sanitize_output,

@@ -28,7 +28,7 @@ from app.core.key_manager import key_manager  # noqa: E402
 from app.core.logging import JsonFormatter, request_id_ctx  # noqa: E402
 from app.db.repositories.vector_repo import VectorRepository, vector_repo  # noqa: E402
 from app.services.rag.embedding import embedding_service, generate_pseudo_embedding  # noqa: E402
-from app.services.agent.guardrails import check_input, sanitize_output, wrap_student_upload  # noqa: E402
+from app.services.agent.security.guardrails import check_input, sanitize_output, wrap_student_upload  # noqa: E402
 import app.services.llm.llm as llm_module  # noqa: E402
 from app.services.llm.llm import GeminiLLM  # noqa: E402
 from app.services.rag.rag_pipeline import rag_pipeline  # noqa: E402

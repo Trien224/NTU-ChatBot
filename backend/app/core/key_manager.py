@@ -341,16 +341,6 @@ class GeminiKeyManager:
         """Check if any configured key matches supported Gemini prefixes ('AIza', 'AQ.')."""
         return len(self.valid_gemini_keys) > 0
 
-    @property
-    def valid_aiza_keys(self) -> List[str]:
-        """Backward-compatible alias for valid_gemini_keys (supports both 'AIza' and 'AQ.')."""
-        return self.valid_gemini_keys
-
-    @property
-    def has_valid_aiza_keys(self) -> bool:
-        """Backward-compatible alias for has_valid_gemini_keys."""
-        return self.has_valid_gemini_keys
-
     def get_status(self) -> Dict[str, Any]:
         """Return detailed diagnostic metrics of all managed keys."""
         with self._lock:

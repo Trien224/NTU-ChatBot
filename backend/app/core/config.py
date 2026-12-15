@@ -162,15 +162,15 @@ class Settings(BaseSettings):
         description="Target embedding vector dimensionality",
     )
     LLM_MODEL: str = Field(
-        default="gemini-2.5-flash",
+        default="gemini-3.8-flash",
         description="Gemini generative model name",
     )
     LLM_FAST_MODEL: str = Field(
-        default="gemini-2.5-flash-lite",
+        default="gemini-3.5-flash-lite",
         description="Fast Gemini model for greetings, out-of-scope, and single-intent regulation lookup",
     )
     LLM_STRONG_MODEL: str = Field(
-        default="gemini-2.5-flash",
+        default="gemini-3.8-flash",
         description="Strong Gemini model for 3-pillar student audits, comparisons, GPA math, and Word export",
     )
     ENABLE_PROMPT_CACHING: bool = Field(
@@ -249,10 +249,10 @@ class Settings(BaseSettings):
     @field_validator("LLM_MODEL", mode="after")
     @classmethod
     def normalize_llm_model(cls, v: str) -> str:
-        """Normalize empty or non-existent legacy model names to gemini-2.5-flash."""
+        """Ensure empty LLM_MODEL falls back cleanly to the default Gemini model."""
         clean = (v or "").strip()
-        if not clean or clean == "gemini-3.8-flash":
-            return "gemini-2.5-flash"
+        if not clean:
+            return "gemini-3.8-flash"
         return clean
 
     @field_validator("LLM_FAST_MODEL", "LLM_STRONG_MODEL", mode="after")
@@ -263,8 +263,8 @@ class Settings(BaseSettings):
         if clean:
             return clean
         if getattr(info, "field_name", "") == "LLM_FAST_MODEL":
-            return "gemini-2.5-flash-lite"
-        return "gemini-2.5-flash"
+            return "gemini-3.5-flash-lite"
+        return "gemini-3.8-flash"
 
     @field_validator("CORS_ALLOWED_ORIGINS", mode="after")
     @classmethod

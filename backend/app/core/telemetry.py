@@ -42,6 +42,8 @@ _SERVICE_NAME: str = "ntu-edubot"
 
 # Reference USD pricing per 1,000,000 tokens for supported Gemini models.
 MODEL_PRICING_PER_MILLION_USD: Dict[str, Dict[str, float]] = {
+    "gemini-3.8-flash": {"input": 0.30, "output": 2.50, "cached": 0.03},
+    "gemini-3.5-flash-lite": {"input": 0.10, "output": 0.40, "cached": 0.01},
     "gemini-2.5-flash": {"input": 0.30, "output": 2.50, "cached": 0.03},
     "gemini-2.5-flash-lite": {"input": 0.10, "output": 0.40, "cached": 0.01},
     "gemini-2.5-pro": {"input": 1.25, "output": 10.00, "cached": 0.125},

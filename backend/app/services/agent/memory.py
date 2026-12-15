@@ -415,7 +415,7 @@ async def extract_and_update_student_memory(
         if not message_text or not isinstance(message_text, str):
             return None
 
-        from app.services.agent.guardrails import check_input
+        from app.services.agent.security.guardrails import check_input
 
         guard_res = check_input(message_text)
         if not guard_res.allowed:

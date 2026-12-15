@@ -4,15 +4,18 @@
  * and honors prefers-reduced-motion. Never uses bounce or elastic eases.
  */
 
-if (typeof window !== "undefined" && typeof window.gsap !== "undefined" && typeof window.Flip !== "undefined") {
-  try {
-    window.gsap.registerPlugin(window.Flip);
-  } catch {
-    // Ignore duplicate plugin registration
-  }
-}
+(function (global) {
+  "use strict";
 
-export function prefersReducedMotion() {
+  if (typeof window !== "undefined" && typeof window.gsap !== "undefined" && typeof window.Flip !== "undefined") {
+    try {
+      window.gsap.registerPlugin(window.Flip);
+    } catch {
+      // Ignore duplicate plugin registration
+    }
+  }
+
+  function prefersReducedMotion() {
   return (
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
@@ -26,7 +29,7 @@ export function prefersReducedMotion() {
  * @param {HTMLElement|null} targetBtn
  * @param {boolean} immediate
  */
-export function slidePill(pillEl, targetBtn, immediate = false) {
+function slidePill(pillEl, targetBtn, immediate = false) {
   if (!pillEl || !targetBtn) return;
 
   const newX = targetBtn.offsetLeft;
@@ -90,35 +93,38 @@ export function slidePill(pillEl, targetBtn, immediate = false) {
  * @param {HTMLElement|null} titleEl
  * @param {string} nextText
  */
-export function swapTitle(titleEl, nextText) {
-  if (!titleEl || titleEl.textContent === nextText) return;
+function swapTitle(titleEl, nextText) {
+  if (!titleEl) return;
 
-  if (typeof window.gsap === "undefined" || prefersReducedMotion()) {
-    titleEl.textContent = nextText;
+  const hasGsap = typeof window.gsap !== "undefined";
+  if (hasGsap) {
+    window.gsap.killTweensOf(titleEl);
+  }
+
+  if (titleEl.textContent === nextText) {
+    if (hasGsap) {
+      window.gsap.set(titleEl, { opacity: 1, y: 0, yPercent: 0, clearProps: "opacity,transform" });
+    }
     return;
   }
 
-  window.gsap.killTweensOf(titleEl);
-  window.gsap.to(titleEl, {
-    yPercent: -100,
-    opacity: 0,
-    duration: 0.18,
-    ease: "power2.in",
-    onComplete: () => {
-      titleEl.textContent = nextText;
-      window.gsap.fromTo(
-        titleEl,
-        { yPercent: 100, opacity: 0 },
-        {
-          yPercent: 0,
-          opacity: 1,
-          duration: 0.34,
-          ease: "power3.out",
-          clearProps: "transform",
-        }
-      );
-    },
-  });
+  titleEl.textContent = nextText;
+
+  if (!hasGsap || prefersReducedMotion()) {
+    return;
+  }
+
+  window.gsap.fromTo(
+    titleEl,
+    { opacity: 0.35, y: 4 },
+    {
+      opacity: 1,
+      y: 0,
+      duration: 0.18,
+      ease: "power2.out",
+      clearProps: "opacity,transform",
+    }
+  );
 }
 
 /**
@@ -128,7 +134,7 @@ export function swapTitle(titleEl, nextText) {
  * @param {string} suffix
  * @param {number} decimals
  */
-export function animateCounter(el, targetValue, suffix = "", decimals = 0) {
+function animateCounter(el, targetValue, suffix = "", decimals = 0) {
   if (!el) return;
 
   const formatter = new Intl.NumberFormat("vi-VN", {
@@ -173,7 +179,7 @@ export function animateCounter(el, targetValue, suffix = "", decimals = 0) {
  * Never call this on SSE streaming tokens.
  * @param {NodeList|HTMLElement[]|HTMLElement|null} targets
  */
-export function staggerReveal(targets) {
+function staggerReveal(targets) {
   if (!targets || typeof window.gsap === "undefined" || prefersReducedMotion()) return;
   if (typeof targets.length === "number" && targets.length === 0) return;
 
@@ -190,4 +196,13 @@ export function staggerReveal(targets) {
       clearProps: "transform",
     }
   );
-}
+  }
+
+  global.NTUMotion = {
+    prefersReducedMotion,
+    slidePill,
+    swapTitle,
+    animateCounter,
+    staggerReveal,
+  };
+})(window);

@@ -1,3 +1,6 @@
+(function (global) {
+  "use strict";
+
 /**
  * NTU EduBot — Shared Frontend API SDK
  * Centralizes all REST, multipart, blob download, and SSE streaming calls
@@ -8,7 +11,7 @@ const API_BASE = "/api/v1";
 const ADMIN_TOKEN_KEY = "ntu_admin_token";
 const STUDENT_TOKEN_KEY = "ntu_student_token";
 
-export class ApiError extends Error {
+class ApiError extends Error {
   /**
    * @param {string} message
    * @param {number} status
@@ -22,7 +25,7 @@ export class ApiError extends Error {
   }
 }
 
-export function getAdminToken() {
+function getAdminToken() {
   try {
     return sessionStorage.getItem(ADMIN_TOKEN_KEY) || "";
   } catch {
@@ -30,7 +33,7 @@ export function getAdminToken() {
   }
 }
 
-export function setAdminToken(token) {
+function setAdminToken(token) {
   try {
     if (token) {
       sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
@@ -42,11 +45,11 @@ export function setAdminToken(token) {
   }
 }
 
-export function clearAdminToken() {
+function clearAdminToken() {
   setAdminToken("");
 }
 
-export function getStudentToken() {
+function getStudentToken() {
   try {
     return sessionStorage.getItem(STUDENT_TOKEN_KEY) || "";
   } catch {
@@ -54,7 +57,7 @@ export function getStudentToken() {
   }
 }
 
-export function setStudentToken(token) {
+function setStudentToken(token) {
   try {
     if (token) {
       sessionStorage.setItem(STUDENT_TOKEN_KEY, token);
@@ -66,7 +69,7 @@ export function setStudentToken(token) {
   }
 }
 
-export function clearStudentToken() {
+function clearStudentToken() {
   setStudentToken("");
 }
 
@@ -210,7 +213,7 @@ async function apiRequest(
   return response.json();
 }
 
-export function triggerBlobDownload(blob, filename) {
+function triggerBlobDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -228,11 +231,11 @@ export function triggerBlobDownload(blob, filename) {
    System Status & Health
    ========================================================================== */
 
-export function getApiStatus() {
+function getApiStatus() {
   return apiRequest(`${API_BASE}/status`);
 }
 
-export function getHealth() {
+function getHealth() {
   return apiRequest("/health");
 }
 
@@ -240,7 +243,7 @@ export function getHealth() {
    Admin Authentication (/api/v1/auth/*)
    ========================================================================== */
 
-export async function adminLogin(pin) {
+async function adminLogin(pin) {
   const data = await apiRequest(`${API_BASE}/auth/admin-login`, {
     method: "POST",
     body: { pin },
@@ -251,12 +254,12 @@ export async function adminLogin(pin) {
   return data;
 }
 
-export function adminMe({ optional = false } = {}) {
+function adminMe({ optional = false } = {}) {
   const qs = optional ? "?optional=1" : "";
   return apiRequest(`${API_BASE}/auth/admin-me${qs}`, { admin: true });
 }
 
-export async function adminLogout() {
+async function adminLogout() {
   try {
     return await apiRequest(`${API_BASE}/auth/admin-logout`, {
       method: "POST",
@@ -271,7 +274,7 @@ export async function adminLogout() {
    Student Signed Token Authentication (/api/v1/auth/student/*)
    ========================================================================== */
 
-export async function studentAuthLogin({
+async function studentAuthLogin({
   student_id,
   pin,
   full_name = null,
@@ -287,12 +290,12 @@ export async function studentAuthLogin({
   return data;
 }
 
-export function studentAuthMe({ optional = false } = {}) {
+function studentAuthMe({ optional = false } = {}) {
   const qs = optional ? "?optional=1" : "";
   return apiRequest(`${API_BASE}/auth/student/me${qs}`, { student: true });
 }
 
-export async function studentAuthLogout() {
+async function studentAuthLogout() {
   try {
     return await apiRequest(`${API_BASE}/auth/student/logout`, {
       method: "POST",
@@ -307,7 +310,7 @@ export async function studentAuthLogout() {
    Student Profile & Chat (/api/v1/chat/*)
    ========================================================================== */
 
-export function sendChatMessage({
+function sendChatMessage({
   session_id,
   question,
   top_k = 5,
@@ -334,7 +337,7 @@ export function sendChatMessage({
  * Handles chunk boundaries cleanly via line buffering and processes:
  * `sources`, `message`, `done`, and `error`.
  */
-export async function streamChat(
+async function streamChat(
   {
     session_id,
     question,
@@ -501,12 +504,12 @@ export async function streamChat(
    Session Lifecycle & Backup (/api/v1/chat/sessions*)
    ========================================================================== */
 
-export function listSessions({ student_id = null, status = "active", limit = 50 } = {}) {
+function listSessions({ student_id = null, status = "active", limit = 50 } = {}) {
   const qs = buildQuery({ student_id, status, limit });
   return apiRequest(`${API_BASE}/chat/sessions${qs}`, { student: true });
 }
 
-export function getChatHistory(session_id, student_id = null, { admin = false } = {}) {
+function getChatHistory(session_id, student_id = null, { admin = false } = {}) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/chat/history/${encodeURIComponent(session_id)}${qs}`, {
     admin,
@@ -514,7 +517,7 @@ export function getChatHistory(session_id, student_id = null, { admin = false } 
   });
 }
 
-export function updateSession(session_id, { title = undefined, is_pinned = undefined }, student_id = null) {
+function updateSession(session_id, { title = undefined, is_pinned = undefined }, student_id = null) {
   const qs = buildQuery({ student_id });
   const body = {};
   if (title !== undefined) body.title = title;
@@ -526,7 +529,7 @@ export function updateSession(session_id, { title = undefined, is_pinned = undef
   });
 }
 
-export function softDeleteSession(session_id, student_id = null) {
+function softDeleteSession(session_id, student_id = null) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}${qs}`, {
     method: "DELETE",
@@ -534,7 +537,7 @@ export function softDeleteSession(session_id, student_id = null) {
   });
 }
 
-export function restoreSession(session_id, student_id = null) {
+function restoreSession(session_id, student_id = null) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}/restore${qs}`, {
     method: "POST",
@@ -542,7 +545,7 @@ export function restoreSession(session_id, student_id = null) {
   });
 }
 
-export function permanentDeleteSession(session_id, student_id = null) {
+function permanentDeleteSession(session_id, student_id = null) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}/permanent${qs}`, {
     method: "DELETE",
@@ -550,7 +553,7 @@ export function permanentDeleteSession(session_id, student_id = null) {
   });
 }
 
-export function clearAllSessions(student_id = null, { admin = false } = {}) {
+function clearAllSessions(student_id = null, { admin = false } = {}) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/chat/sessions/all${qs}`, {
     method: "DELETE",
@@ -559,7 +562,7 @@ export function clearAllSessions(student_id = null, { admin = false } = {}) {
   });
 }
 
-export function emptyTrash(student_id = null, { admin = false } = {}) {
+function emptyTrash(student_id = null, { admin = false } = {}) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/chat/sessions/trash/empty${qs}`, {
     method: "DELETE",
@@ -568,7 +571,7 @@ export function emptyTrash(student_id = null, { admin = false } = {}) {
   });
 }
 
-export function exportSessionWord(session_id, student_id = null, { admin = false } = {}) {
+function exportSessionWord(session_id, student_id = null, { admin = false } = {}) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/chat/sessions/${encodeURIComponent(session_id)}/export-word${qs}`, {
     responseType: "blob",
@@ -578,7 +581,7 @@ export function exportSessionWord(session_id, student_id = null, { admin = false
   });
 }
 
-export function exportSessionsJson(student_id = "all", { admin = false } = {}) {
+function exportSessionsJson(student_id = "all", { admin = false } = {}) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/chat/sessions/export-json${qs}`, {
     responseType: "blob",
@@ -588,7 +591,7 @@ export function exportSessionsJson(student_id = "all", { admin = false } = {}) {
   });
 }
 
-export function importSessionsJson(fileOrPayload, student_id = null) {
+function importSessionsJson(fileOrPayload, student_id = null) {
   if (fileOrPayload instanceof File || fileOrPayload instanceof Blob) {
     const formData = new FormData();
     formData.append("file", fileOrPayload, fileOrPayload.name || "backup.json");
@@ -614,7 +617,7 @@ export function importSessionsJson(fileOrPayload, student_id = null) {
    GPA Config & Admin Stats (/api/v1/chat/gpa-config, admin-*)
    ========================================================================== */
 
-export function getGpaConfig() {
+function getGpaConfig() {
   return apiRequest(`${API_BASE}/chat/gpa-config`);
 }
 
@@ -622,22 +625,22 @@ export function getGpaConfig() {
    Student Long-Term Memory & Proactive Alerts (/api/v1/chat/memory, notifications)
    ========================================================================== */
 
-export function getStudentMemory() {
+function getStudentMemory() {
   return apiRequest(`${API_BASE}/chat/memory`, { student: true });
 }
 
-export function clearStudentMemory() {
+function clearStudentMemory() {
   return apiRequest(`${API_BASE}/chat/memory`, {
     method: "DELETE",
     student: true,
   });
 }
 
-export function getProactiveNotifications() {
+function getProactiveNotifications() {
   return apiRequest(`${API_BASE}/chat/notifications`, { student: true });
 }
 
-export function ackNotifications(requestIds = null) {
+function ackNotifications(requestIds = null) {
   const body = Array.isArray(requestIds) && requestIds.length ? { request_ids: requestIds } : {};
   return apiRequest(`${API_BASE}/chat/notifications/ack`, {
     method: "POST",
@@ -646,7 +649,7 @@ export function ackNotifications(requestIds = null) {
   });
 }
 
-export function updateGpaConfig(config) {
+function updateGpaConfig(config) {
   return apiRequest(`${API_BASE}/chat/gpa-config`, {
     method: "PUT",
     body: config,
@@ -654,23 +657,23 @@ export function updateGpaConfig(config) {
   });
 }
 
-export function resetGpaConfig() {
+function resetGpaConfig() {
   return apiRequest(`${API_BASE}/chat/gpa-config/reset`, {
     method: "POST",
     admin: true,
   });
 }
 
-export function getAdminStats() {
+function getAdminStats() {
   return apiRequest(`${API_BASE}/chat/admin-stats`, { admin: true });
 }
 
-export function getAdminOverviewDetails(limit = 50) {
+function getAdminOverviewDetails(limit = 50) {
   const qs = buildQuery({ limit });
   return apiRequest(`${API_BASE}/chat/admin-overview-details${qs}`, { admin: true });
 }
 
-export function getAdminTraces(limit = 50, { includeBackground = false } = {}) {
+function getAdminTraces(limit = 50, { includeBackground = false } = {}) {
   const qs = buildQuery({
     limit,
     include_background: includeBackground ? "true" : "false",
@@ -678,12 +681,12 @@ export function getAdminTraces(limit = 50, { includeBackground = false } = {}) {
   return apiRequest(`${API_BASE}/admin/traces${qs}`, { admin: true });
 }
 
-export function getAdminApprovals({ status = null, limit = 100 } = {}) {
+function getAdminApprovals({ status = null, limit = 100 } = {}) {
   const qs = buildQuery({ status, limit });
   return apiRequest(`${API_BASE}/admin/approvals${qs}`, { admin: true });
 }
 
-export function decideAdminApproval(request_id, { decision, review_note = "" }) {
+function decideAdminApproval(request_id, { decision, review_note = "" }) {
   return apiRequest(`${API_BASE}/admin/approvals/${encodeURIComponent(request_id)}/decision`, {
     method: "POST",
     body: { decision, review_note },
@@ -695,7 +698,7 @@ export function decideAdminApproval(request_id, { decision, review_note = "" }) 
    Document Ingestion & Management (/api/v1/documents/*)
    ========================================================================== */
 
-export function uploadDocument({
+function uploadDocument({
   file,
   title = null,
   student_id = null,
@@ -718,7 +721,7 @@ export function uploadDocument({
   });
 }
 
-export function scanCameraDocument({
+function scanCameraDocument({
   file,
   title = null,
   student_id = null,
@@ -741,18 +744,18 @@ export function scanCameraDocument({
   });
 }
 
-export function listDocuments({ student_id = null, scope = null } = {}) {
+function listDocuments({ student_id = null, scope = null } = {}) {
   const qs = buildQuery({ student_id, scope });
   const needsStudentAuth = scope === "student" || Boolean(student_id && String(student_id).trim());
   return apiRequest(`${API_BASE}/documents/list${qs}`, { student: needsStudentAuth });
 }
 
-export function listStudentDocuments(student_id = null) {
+function listStudentDocuments(student_id = null) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/documents/student${qs}`, { student: true });
 }
 
-export function getDocumentDetail(doc_id, student_id = null, { admin = false } = {}) {
+function getDocumentDetail(doc_id, student_id = null, { admin = false } = {}) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/documents/${encodeURIComponent(doc_id)}/detail${qs}`, {
     admin,
@@ -760,12 +763,12 @@ export function getDocumentDetail(doc_id, student_id = null, { admin = false } =
   });
 }
 
-export function getDocumentFileUrl(doc_id, student_id = null) {
+function getDocumentFileUrl(doc_id, student_id = null) {
   const qs = buildQuery({ student_id });
   return `${API_BASE}/documents/${encodeURIComponent(doc_id)}/file${qs}`;
 }
 
-export function updateDocumentTitle(doc_id, title, student_id = null, { admin = false } = {}) {
+function updateDocumentTitle(doc_id, title, student_id = null, { admin = false } = {}) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/documents/${encodeURIComponent(doc_id)}${qs}`, {
     method: "PATCH",
@@ -775,7 +778,7 @@ export function updateDocumentTitle(doc_id, title, student_id = null, { admin = 
   });
 }
 
-export function deleteDocument(doc_id, student_id = null, { admin = false } = {}) {
+function deleteDocument(doc_id, student_id = null, { admin = false } = {}) {
   const qs = buildQuery({ student_id });
   return apiRequest(`${API_BASE}/documents/${encodeURIComponent(doc_id)}${qs}`, {
     method: "DELETE",
@@ -784,7 +787,7 @@ export function deleteDocument(doc_id, student_id = null, { admin = false } = {}
   });
 }
 
-export function restoreSeedDocuments() {
+function restoreSeedDocuments() {
   return apiRequest(`${API_BASE}/documents/restore-seed`, {
     method: "POST",
     admin: true,
@@ -795,7 +798,7 @@ export function restoreSeedDocuments() {
    Voice STT / TTS (/api/v1/voice/*)
    ========================================================================== */
 
-export function transcribeAudio(audioBlob, filename = "recording.webm", { admin = false } = {}) {
+function transcribeAudio(audioBlob, filename = "recording.webm", { admin = false } = {}) {
   const formData = new FormData();
   formData.append("audio", audioBlob, filename);
   const useAdmin = Boolean(admin) || (!getStudentToken() && Boolean(getAdminToken()));
@@ -807,6 +810,62 @@ export function transcribeAudio(audioBlob, filename = "recording.webm", { admin 
   });
 }
 
-export function getVoiceConfig() {
+function getVoiceConfig() {
   return apiRequest(`${API_BASE}/voice/config`);
 }
+
+  global.NTUApi = {
+    ApiError,
+    getAdminToken,
+    setAdminToken,
+    clearAdminToken,
+    getStudentToken,
+    setStudentToken,
+    clearStudentToken,
+    triggerBlobDownload,
+    getApiStatus,
+    getHealth,
+    adminLogin,
+    adminMe,
+    adminLogout,
+    studentAuthLogin,
+    studentAuthMe,
+    studentAuthLogout,
+    sendChatMessage,
+    streamChat,
+    listSessions,
+    getChatHistory,
+    updateSession,
+    softDeleteSession,
+    restoreSession,
+    permanentDeleteSession,
+    clearAllSessions,
+    emptyTrash,
+    exportSessionWord,
+    exportSessionsJson,
+    importSessionsJson,
+    getGpaConfig,
+    getStudentMemory,
+    clearStudentMemory,
+    getProactiveNotifications,
+    ackNotifications,
+    updateGpaConfig,
+    resetGpaConfig,
+    getAdminStats,
+    getAdminOverviewDetails,
+    getAdminTraces,
+    getAdminApprovals,
+    decideAdminApproval,
+    uploadDocument,
+    scanCameraDocument,
+    listDocuments,
+    listStudentDocuments,
+    getDocumentDetail,
+    getDocumentFileUrl,
+    updateDocumentTitle,
+    deleteDocument,
+    restoreSeedDocuments,
+    transcribeAudio,
+    getVoiceConfig,
+  };
+})(window);

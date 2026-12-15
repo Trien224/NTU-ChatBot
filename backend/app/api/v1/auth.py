@@ -1,21 +1,17 @@
 """Admin and Student authentication endpoints using PIN verification and HMAC tokens."""
-from collections import deque
-import threading
-import time
-from typing import Any, Deque, Dict, Optional, Tuple
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from typing import Any, Dict
+from fastapi import APIRouter, HTTPException, Query, Request, Response, status
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.security import (
     ADMIN_COOKIE_NAME,
     STUDENT_COOKIE_NAME,
+    SlidingWindowRateLimiter,
     create_admin_token,
     create_student_token,
     extract_admin_token,
     extract_student_token,
     get_client_ip,
-    get_current_student,
-    require_admin,
     validate_student_id,
     verify_admin_pin,
     verify_admin_token,
@@ -30,61 +26,10 @@ router = APIRouter()
 LOGIN_RATE_LIMIT_MAX_FAILURES: int = 10
 LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 300
 
-
-class SlidingWindowLoginRateLimiter:
-    """In-memory sliding-window rate limiter keyed by (client_ip, endpoint)."""
-
-    def __init__(
-        self,
-        max_failures: int = LOGIN_RATE_LIMIT_MAX_FAILURES,
-        window_seconds: int = LOGIN_RATE_LIMIT_WINDOW_SECONDS,
-    ) -> None:
-        self.max_failures: int = max(1, int(max_failures))
-        self.window_seconds: int = max(1, int(window_seconds))
-        self._lock: threading.Lock = threading.Lock()
-        self._attempts: Dict[Tuple[str, str], Deque[float]] = {}
-
-    def reset(self) -> None:
-        """Clear all recorded failure windows cleanly."""
-        with self._lock:
-            self._attempts.clear()
-
-    def _prune_unlocked(self, key: Tuple[str, str], now: float) -> Deque[float]:
-        """Evict timestamps outside the active sliding window (caller holds _lock)."""
-        bucket = self._attempts.setdefault(key, deque())
-        cutoff = now - self.window_seconds
-        while bucket and bucket[0] <= cutoff:
-            bucket.popleft()
-        return bucket
-
-    def check(self, client_ip: str, endpoint: str) -> Optional[int]:
-        """Return remaining retry_after seconds if blocked, else None."""
-        key = (client_ip or "unknown", endpoint)
-        now = time.monotonic()
-        with self._lock:
-            bucket = self._prune_unlocked(key, now)
-            if len(bucket) >= self.max_failures:
-                retry_after = max(1, int(bucket[0] + self.window_seconds - now) + 1)
-                return retry_after
-        return None
-
-    def record_failure(self, client_ip: str, endpoint: str) -> int:
-        """Record a failed PIN attempt and return failure count within window."""
-        key = (client_ip or "unknown", endpoint)
-        now = time.monotonic()
-        with self._lock:
-            bucket = self._prune_unlocked(key, now)
-            bucket.append(now)
-            return len(bucket)
-
-    def record_success(self, client_ip: str, endpoint: str) -> None:
-        """Clear failed-attempt history after a successful authentication."""
-        key = (client_ip or "unknown", endpoint)
-        with self._lock:
-            self._attempts.pop(key, None)
-
-
-login_rate_limiter: SlidingWindowLoginRateLimiter = SlidingWindowLoginRateLimiter()
+login_rate_limiter: SlidingWindowRateLimiter = SlidingWindowRateLimiter(
+    max_requests=LOGIN_RATE_LIMIT_MAX_FAILURES,
+    window_seconds=LOGIN_RATE_LIMIT_WINDOW_SECONDS,
+)
 
 
 def reset_login_rate_limiter() -> None:
@@ -126,10 +71,10 @@ async def admin_login(
         verify_admin_pin(payload.pin)
     except HTTPException as exc:
         if exc.status_code == status.HTTP_401_UNAUTHORIZED:
-            login_rate_limiter.record_failure(client_ip, "admin_login")
+            login_rate_limiter.record(client_ip, "admin_login")
         raise
 
-    login_rate_limiter.record_success(client_ip, "admin_login")
+    login_rate_limiter.clear_key(client_ip, "admin_login")
     token, ttl_seconds = create_admin_token()
     response.set_cookie(
         key=ADMIN_COOKIE_NAME,
@@ -240,7 +185,7 @@ async def student_auth_login(
         faculty=payload.faculty,
     )
     if student is None:
-        login_rate_limiter.record_failure(client_ip, "student_login")
+        login_rate_limiter.record(client_ip, "student_login")
         logger.warning(
             "Failed student PIN authentication for student_id=%s",
             clean_sid,
@@ -256,7 +201,7 @@ async def student_auth_login(
             detail="Mã số sinh viên hoặc mã PIN không chính xác.",
         )
 
-    login_rate_limiter.record_success(client_ip, "student_login")
+    login_rate_limiter.clear_key(client_ip, "student_login")
 
     expire_hours = int(getattr(settings, "STUDENT_TOKEN_EXPIRE_HOURS", 24) or 24)
     ttl_seconds = max(60, expire_hours * 3600)

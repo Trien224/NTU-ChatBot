@@ -11,7 +11,7 @@ from app.core.config import settings
 from app.core.key_manager import key_manager
 from app.core.logging import REDACTED_VALUE
 from app.models.chat_model import AgentStructuredResponse, ChatResponse
-from app.services.agent.guardrails import parse_and_validate_structured_output
+from app.services.agent.security.guardrails import parse_and_validate_structured_output
 from app.services.agent.tools.context import ToolContext
 from app.services.llm.llm import GeminiLLM
 from app.services.rag.rag_pipeline import rag_pipeline

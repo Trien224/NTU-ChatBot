@@ -28,8 +28,10 @@ MANIFEST
 
 # Generated codebase sync files
 allcode.txt
+allcode_compact.txt
 codeall.txt
 map.txt
+map_compact.txt
 exported_files.txt
 
 # Virtual environments

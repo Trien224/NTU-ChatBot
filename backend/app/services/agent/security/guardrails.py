@@ -17,7 +17,7 @@ from pydantic import BaseModel, ValidationError
 from app.core.config import settings
 from app.core.logging import REDACTED_VALUE, get_logger, log_latency
 from app.models.chat_model import AgentStructuredResponse
-from app.services.agent.injection_classifier import (
+from app.services.agent.security.injection_classifier import (
     get_injection_classifier,
     get_llm_guardrail_judge,
 )

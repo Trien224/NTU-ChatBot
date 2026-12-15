@@ -17,7 +17,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.core.config import settings  # noqa: E402
 from app.core.key_manager import key_manager  # noqa: E402
-from app.services.agent.guardrails import (  # noqa: E402
+from app.services.agent.security.guardrails import (  # noqa: E402
     _INPUT_RULES,
     InputGuardrailResult,
     check_input,
@@ -25,7 +25,7 @@ from app.services.agent.guardrails import (  # noqa: E402
     wrap_official_regulation,
     wrap_student_upload,
 )
-from app.services.agent.injection_classifier import (  # noqa: E402
+from app.services.agent.security.injection_classifier import (  # noqa: E402
     BaseInjectionClassifier,
     ClassificationResult,
     LightweightMLInjectionClassifier,
@@ -53,7 +53,7 @@ def _matches_any_tier1_regex(text: str) -> bool:
 
 class TestMLClassifierArchitecture:
     def test_corpus_size_protocol_and_fast_latency(self) -> None:
-        corpus_path = BACKEND_DIR / "app" / "services" / "agent" / "guardrail_corpus.json"
+        corpus_path = BACKEND_DIR / "app" / "services" / "agent" / "security" / "guardrail_corpus.json"
         corpus = json.loads(corpus_path.read_text(encoding="utf-8"))
         assert len(corpus["injections"]) >= 50
         assert len(corpus["benign"]) >= 60

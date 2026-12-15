@@ -1,7 +1,7 @@
 """Agent orchestration package (routing, guardrails, prompt caching, and tools)."""
 from typing import Any
 
-from app.services.agent.guardrails import (
+from app.services.agent.security.guardrails import (
     InputGuardrailResult,
     OutputGuardrailResult,
     check_input,
@@ -12,7 +12,7 @@ from app.services.agent.guardrails import (
     wrap_student_memory,
     wrap_student_upload,
 )
-from app.services.agent.injection_classifier import (
+from app.services.agent.security.injection_classifier import (
     BaseInjectionClassifier,
     ClassificationResult,
     JudgeVerdict,

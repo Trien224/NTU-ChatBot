@@ -19,7 +19,14 @@
   <link rel="stylesheet" href="/css/style.css" />
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/Flip.min.js" defer></script>
-  <script type="module" src="/js/admin.js"></script>
+  <script src="/js/api.js" defer></script>
+  <script src="/js/motion.js" defer></script>
+  <script src="/js/admin/state.js" defer></script>
+  <script src="/js/admin/docs_manager.js" defer></script>
+  <script src="/js/admin/gpa_editor.js" defer></script>
+  <script src="/js/admin/traces_viewer.js" defer></script>
+  <script src="/js/admin/hitl_queue.js" defer></script>
+  <script src="/js/admin.js" defer></script>
 </head>
 <body class="admin-body">
   <!-- Initial Auth Check Shell (prevents leaking dashboard DOM before verification) -->
@@ -836,7 +843,7 @@
 
   <!-- Modal: Xem chi tiết tài liệu quy chế -->
   <div id="modal-admin-doc-detail" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="admin-detail-title" hidden>
-    <div class="modal-dialog modal-dialog-lg">
+    <div class="modal-dialog modal-dialog-lg modal-dialog-xl">
       <div class="modal-header">
         <h2 id="admin-detail-title" class="modal-title">Chi tiết văn bản quy chế</h2>
         <button class="icon-btn" type="button" data-close-modal="modal-admin-doc-detail" aria-label="Đóng">

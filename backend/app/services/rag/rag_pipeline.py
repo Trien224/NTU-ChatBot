@@ -11,7 +11,7 @@ from app.db.repositories.chat_repo import ChatRepository, chat_repo as default_c
 from app.db.repositories.vector_repo import VectorRepository, vector_repo as default_vector_repo
 from app.models.chat_model import ChatMessage, ChatResponse
 from app.services.rag.embedding import EmbeddingService, embedding_service
-from app.services.agent.guardrails import (
+from app.services.agent.security.guardrails import (
     check_input,
     parse_and_validate_structured_output,
     sanitize_output,
